@@ -121,6 +121,25 @@ function withinDeclared(rule: System1Rule, normalized: Normalized): boolean {
 	return true;
 }
 
+/** Sum tolerance for a reviewer distribution: probabilities are rounded, so only a sum clearly off 1 is unnormalized. */
+const SUM_TOLERANCE = 1e-6;
+
+/**
+ * Whether a review answer is a usable distribution over the options its question declares: the
+ * choice and every probability key must be declared, each probability finite and within [0, 1], and
+ * the probabilities must sum to 1. An empty, out-of-range or unnormalized distribution is not evidence
+ * for any verdict, so the reviewer treats it as unanswered.
+ */
+export function isUsableDistribution(options: ReadonlySet<string>, normalized: Normalized): boolean {
+	if (!options.has(normalized.choice)) return false;
+	let sum = 0;
+	for (const [option, p] of Object.entries(normalized.probabilities)) {
+		if (!options.has(option) || !Number.isFinite(p) || p < -PROBABILITY_TOLERANCE || p > 1 + PROBABILITY_TOLERANCE) return false;
+		sum += p;
+	}
+	return Math.abs(sum - 1) <= SUM_TOLERANCE;
+}
+
 /** The same evaluation over any subset of rules (localization re-asks only the rules it narrows). */
 export function evaluateRules(response: DecisionResponse, rules: readonly System1Rule[], marginThreshold: number): Stage1Evaluation {
 	const evaluations: RuleEvaluation[] = [];
