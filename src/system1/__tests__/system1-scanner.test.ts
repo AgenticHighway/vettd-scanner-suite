@@ -387,6 +387,20 @@ describe("system1 scanner", () => {
 			expect(partCount).toBeGreaterThan(1);
 		});
 
+		// #57: a skill bigger than partChars x maxParts cannot be fully read. Reporting that run as
+		// a success would let content the model never saw count toward a clean System 1 result.
+		it("errors without calling the model when the skill does not fit, keeping what was omitted", async () => {
+			vi.stubEnv("OPENROUTER_API_KEY", "k");
+			const ONE_PART = {...SMALL, maxParts: 1};
+			const out = await createSystem1Scanner(ONE_PART, createOpenRouterConnector(ONE_PART)).scan(input(files));
+			expect(out.run.status).toBe("errored");
+			expect(out.findings).toEqual([]);
+			expect(mockFetch).not.toHaveBeenCalled();
+			const raw = out.run.rawReport as {payload: {truncated: boolean; omittedPaths: string[]}};
+			expect(raw.payload.truncated).toBe(true);
+			expect(raw.payload.omittedPaths.length).toBeGreaterThan(0);
+		});
+
 		it("asks every part and fires a rule that only a later part shows", async () => {
 			vi.stubEnv("OPENROUTER_API_KEY", "k");
 			perPart(stage1Response({data_exfiltration: answer(0.97)}), partCount - 1);
