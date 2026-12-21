@@ -163,9 +163,21 @@ async function runScanViaShim(cfg: CiscoScannerConfig, input: ScannerInput): Pro
 		return shapeOutput({version: null, sarifBlob: null, findings: [], runStatus: "errored", runError: "shim response parse failed", startedAt, scannedAt});
 	}
 
-	const sarifBlob = body.sarif ?? null;
-	const version = body.version ?? null;
-	const rawFindings = sarifBlob ? sarifToFindings(sarifBlob, files) : [];
+	const sarifBlob = body?.sarif ?? null;
+	const version = body?.version ?? null;
+	// Transport success cannot stand in for a completed scanner report.
+	const sarif = sarifBlob as {runs?: Array<{results?: unknown; invocations?: Array<{executionSuccessful?: boolean}>}>} | null;
+	if (body?.ok !== true || !Array.isArray(sarif?.runs) || sarif.runs.length === 0 ||
+		sarif.runs.some((run) => !run || !Array.isArray(run.results) ||
+			run.invocations?.some((invocation) => invocation.executionSuccessful === false))) {
+		return shapeOutput({version, sarifBlob, findings: [], runStatus: "errored", runError: "shim response has no complete successful SARIF run", startedAt, scannedAt});
+	}
+	let rawFindings: ReturnType<typeof sarifToFindings>;
+	try {
+		rawFindings = sarifToFindings(sarifBlob, files, true);
+	} catch {
+		return shapeOutput({version, sarifBlob, findings: [], runStatus: "errored", runError: "shim SARIF normalization failed", startedAt, scannedAt});
+	}
 	const findings = rawFindings
 		.map((f) => ({...f, ruleId: mapCiscoRuleId(f.ruleId ?? "")}))
 		.filter((f) => f.ruleId !== "MANIFEST_MISSING_LICENSE" || !bundleDeclaresLicense(files));
