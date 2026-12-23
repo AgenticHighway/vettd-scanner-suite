@@ -171,6 +171,15 @@ describe("ciscoScanner.scan()", () => {
 		logSpy.mockRestore();
 	});
 
+	it("504 response: status errored, error says the shim ended the scan", async () => {
+		mockScanStatus(504);
+		const scanner = makeScanner();
+		const result = await scanner.scan(makeInput());
+
+		expect(result.run.status).toBe("errored");
+		expect(result.run.error).toBe("shim ended a scan that timed out");
+	});
+
 	it("fetch throws: status errored, error is exception message", async () => {
 		mockFetch.mockRejectedValueOnce(new Error("ECONNREFUSED"));
 		const scanner = makeScanner();
