@@ -34,11 +34,12 @@ export class JobExecutor {
 	/**
 	 * Creates a job, schedules the scan, returns immediately. `excludeScanners` names scanner ids
 	 * that must not run for this job at all (not run and hidden): the caller decides, e.g. no
-	 * consent to send content to a model provider. Omitted behaves as before.
+	 * consent to send content to a model provider. `includeScanners` names the opt-in scanners this
+	 * job asks for; an opt-in scanner nobody names does not run. Exclusion wins over inclusion.
 	 */
-	submit(input: ScannerInput, excludeScanners: readonly string[] = []): ScanJob {
+	submit(input: ScannerInput, excludeScanners: readonly string[] = [], includeScanners: readonly string[] = []): ScanJob {
 		const job = this.deps.store.create();
-		void this.runWhenSlotFree(job.id, input, excludeScanners);
+		void this.runWhenSlotFree(job.id, input, excludeScanners, includeScanners);
 		return job;
 	}
 
@@ -50,10 +51,10 @@ export class JobExecutor {
 		});
 	}
 
-	private async runWhenSlotFree(jobId: string, input: ScannerInput, excludeScanners: readonly string[]): Promise<void> {
+	private async runWhenSlotFree(jobId: string, input: ScannerInput, excludeScanners: readonly string[], includeScanners: readonly string[]): Promise<void> {
 		await this.acquire();
 		try {
-			await this.runJob(jobId, input, excludeScanners);
+			await this.runJob(jobId, input, excludeScanners, includeScanners);
 		} finally {
 			this.release();
 		}
@@ -84,9 +85,9 @@ export class JobExecutor {
 		}
 	}
 
-	private async runJob(jobId: string, input: ScannerInput, excludeScanners: readonly string[]): Promise<void> {
+	private async runJob(jobId: string, input: ScannerInput, excludeScanners: readonly string[], includeScanners: readonly string[]): Promise<void> {
 		const {store, scannerTimeoutMs} = this.deps;
-		const scanners = this.deps.scanners.filter((s) => !excludeScanners.includes(s.id));
+		const scanners = this.deps.scanners.filter((s) => !excludeScanners.includes(s.id) && (!s.optIn || includeScanners.includes(s.id)));
 		const startAt = Date.now();
 		store.transition(jobId, "running");
 		try {

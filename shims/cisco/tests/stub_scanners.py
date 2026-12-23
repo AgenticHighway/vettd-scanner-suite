@@ -10,7 +10,13 @@ import tempfile
 import time
 from pathlib import Path
 
-from skill_scanner.core.models import ScanResult
+from skill_scanner.core.models import Finding, ScanResult, Severity, ThreatCategory
+
+
+def _finding(rule_id, severity, **metadata):
+    return Finding(id=rule_id, rule_id=rule_id, category=ThreatCategory.DATA_EXFILTRATION,
+                   severity=severity, title=rule_id, description="stub", file_path="SKILL.md",
+                   metadata=metadata)
 
 
 class StubScanner:
@@ -29,6 +35,16 @@ class StubScanner:
             os._exit(1)
         if action == "raise":
             raise {"MemoryError": MemoryError, "ValueError": ValueError}[argument]("scan blew up")
+        if action == "judged":
+            return ScanResult(
+                skill_name="judged", skill_directory=str(directory),
+                findings=[_finding("LLM_DATA_EXFILTRATION", Severity.HIGH,
+                                   consensus_votes=int(argument), consensus_total_runs=3)],
+                llm_usage={"input_tokens": 100, "output_tokens": 10, "total_tokens": 110})
+        if action == "judge_failed":
+            return ScanResult(
+                skill_name="judge_failed", skill_directory=str(directory),
+                findings=[_finding("LLM_ANALYSIS_FAILED", Severity.INFO, error=argument)])
         return ScanResult(skill_name=str(os.getpid()), skill_directory=str(directory))
 
 

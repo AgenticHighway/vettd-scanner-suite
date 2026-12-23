@@ -27,6 +27,8 @@ interface SubmitBody {
 	repoPaths?: string[];
 	// Scanner ids that must not run for this item (omitted: all enabled scanners run).
 	excludeScanners?: string[];
+	// Opt-in scanners to run for this item (omitted: none of them run).
+	includeScanners?: string[];
 }
 
 // Custom content-type parser for application/json. Captures the raw body as a
@@ -47,7 +49,7 @@ function jsonBodyParser(
 	payload.on("error", (err: Error) => done(err, ""));
 }
 
-type ItemValidation = {ok: true; input: ScannerInput; excludeScanners: string[]} | {ok: false; error: string};
+type ItemValidation = {ok: true; input: ScannerInput; excludeScanners: string[]; includeScanners: string[]} | {ok: false; error: string};
 
 // Shared by POST /scans and POST /scans/batch. Takes an already-JSON.parse'd
 // value: the two routes parse different envelopes and need different parse-
@@ -100,9 +102,10 @@ function validateScanItem(parsed: unknown): ItemValidation {
 		}
 	}
 
-	if (body.excludeScanners !== undefined) {
-		if (!Array.isArray(body.excludeScanners) || body.excludeScanners.some((id) => typeof id !== "string")) {
-			return {ok: false, error: "malformed body — 'excludeScanners' must be an array of strings"};
+	for (const key of ["excludeScanners", "includeScanners"] as const) {
+		const ids: unknown = body[key];
+		if (ids !== undefined && (!Array.isArray(ids) || ids.some((id) => typeof id !== "string"))) {
+			return {ok: false, error: `malformed body — '${key}' must be an array of strings`};
 		}
 	}
 
@@ -137,6 +140,7 @@ function validateScanItem(parsed: unknown): ItemValidation {
 		ok: true,
 		input: {textFiles, allPaths: body.allPaths, bundlePath: body.bundlePath, repoPaths: body.repoPaths},
 		excludeScanners: body.excludeScanners ?? [],
+		includeScanners: body.includeScanners ?? [],
 	};
 }
 
@@ -217,7 +221,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 		}
 
 		try {
-			const job = deps.executor.submit(validation.input, validation.excludeScanners);
+			const job = deps.executor.submit(validation.input, validation.excludeScanners, validation.includeScanners);
 			return await reply.code(202).send({jobId: job.id, status: job.status});
 		} catch (err) {
 			if (err instanceof JobStoreFullError) {
@@ -300,7 +304,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 				continue;
 			}
 			try {
-				accepted.push({index, jobId: deps.executor.submit(validation.input, validation.excludeScanners).id});
+				accepted.push({index, jobId: deps.executor.submit(validation.input, validation.excludeScanners, validation.includeScanners).id});
 			} catch (err) {
 				// A full job store rejects THIS item only. Siblings already
 				// queued keep running; the caller resubmits just this index.

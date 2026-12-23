@@ -68,15 +68,16 @@ class ScanFailed(Exception):
 class _Worker:
     """Parent-side handle on one worker process. Used by one request at a time."""
 
-    def __init__(self, scanner_factory: Callable) -> None:
+    def __init__(self, scanner_factory: Callable, make_reply: Callable) -> None:
         self._scanner_factory = scanner_factory
+        self._make_reply = make_reply
         self._start()
 
     def _start(self) -> None:
         self._ready = False
         self._conn, child_conn = _MP.Pipe()
         self._process = _MP.Process(
-            target=scan_worker.run, args=(child_conn, self._scanner_factory), daemon=True)
+            target=scan_worker.run, args=(child_conn, self._scanner_factory, self._make_reply), daemon=True)
         self._process.start()
         # Drop our copy, so recv() sees EOF as soon as the worker dies.
         child_conn.close()
@@ -134,11 +135,12 @@ class _Worker:
 class ScannerPool:
     """Fixed-size pool of scanner workers, checked out exclusively."""
 
-    def __init__(self, size: int, scanner_factory: Callable = scan_worker.build_scanner) -> None:
+    def __init__(self, size: int, scanner_factory: Callable = scan_worker.build_scanner,
+                 make_reply: Callable = scan_worker.sarif_reply) -> None:
         if size < 1:
             raise ValueError(f"pool size must be >= 1, got {size}")
         self._size = size
-        self._workers = [_Worker(scanner_factory) for _ in range(size)]
+        self._workers = [_Worker(scanner_factory, make_reply) for _ in range(size)]
         self._free: queue.Queue[_Worker] = queue.Queue(maxsize=size)
         for worker in self._workers:
             # Raises if a scanner cannot be built: the shim must not start then.
@@ -150,7 +152,7 @@ class ScannerPool:
         return self._size
 
     def scan(self, skill_dir: Path, work_dir: Path, deadline: float) -> dict:
-        """Scan `skill_dir` and return its SARIF, or raise by `deadline`.
+        """Scan `skill_dir` and return the worker's reply, or raise by `deadline`.
 
         `deadline` is a time.monotonic() value and covers the wait for a free
         worker too. The TypeScript adapter already caps in-flight scans at

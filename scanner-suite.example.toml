@@ -42,6 +42,16 @@ concurrency = 1
 # Waiters allowed beyond the in-flight scans before runs are skipped.
 queue_depth = 50
 
+[scanners.cisco_ai]
+# Cisco's LLM judge, on the same shim, which must also have CISCO_SHIM_AI_MODEL set. It calls a paid
+# model and its answers can differ between runs. Enabling it only makes it available: it runs for
+# a scan that lists "cisco-ai" in includeScanners, and for no other.
+enabled = false
+shim_url = "http://127.0.0.1:8787"
+health_timeout_ms = 2000
+# Keep above the shim's CISCO_SHIM_AI_TIMEOUT_MS (65000) and below total_deadline_ms.
+scan_timeout_ms = 70000
+
 [scanners.socket]
 # Socket.dev dependency analysis (external SaaS; requires SOCKET_API_KEY).
 enabled = false
