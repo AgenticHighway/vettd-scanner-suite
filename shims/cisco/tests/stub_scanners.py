@@ -10,6 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from skill_scanner.core.analyzers.llm_prompt_builder import source_evidence_id
 from skill_scanner.core.models import Finding, ScanResult, Severity, ThreatCategory
 
 
@@ -19,8 +20,14 @@ def _finding(rule_id, severity, **metadata):
                    metadata=metadata)
 
 
+class StubJudge:
+    _allowed_evidence_ids = {source_evidence_id("SKILL.md")}
+
+
 class StubScanner:
     """Follows the instruction written in the skill's SKILL.md."""
+
+    analyzers = [StubJudge()]
 
     def scan_skill(self, directory, **_kwargs):
         action, _, argument = (Path(directory) / "SKILL.md").read_text().partition(" ")
@@ -38,8 +45,7 @@ class StubScanner:
         if action == "judged":
             return ScanResult(
                 skill_name="judged", skill_directory=str(directory),
-                findings=[_finding("LLM_DATA_EXFILTRATION", Severity.HIGH,
-                                   consensus_votes=int(argument), consensus_total_runs=3)],
+                findings=[_finding("LLM_DATA_EXFILTRATION", Severity.HIGH)],
                 llm_usage={"input_tokens": 100, "output_tokens": 10, "total_tokens": 110})
         if action == "judge_failed":
             return ScanResult(

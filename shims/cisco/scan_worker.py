@@ -51,7 +51,7 @@ def build_scanner():
     return scanner
 
 
-def sarif_reply(result, work_dir: str) -> dict:
+def sarif_reply(result, work_dir: str, _skill_dir: str, _scanner) -> dict:
     """The rules scan's answer: Cisco's own SARIF report."""
     from skill_scanner.core.reporters.sarif_reporter import SARIFReporter
 
@@ -86,16 +86,56 @@ def build_ai_scanner():
         provider=os.environ.get("SKILL_SCANNER_LLM_PROVIDER"),
         policy=policy,
     )
-    judge.consensus_runs = int(os.environ.get("CISCO_SHIM_AI_RUNS", "3"))
     # No warm-up scan: it would be a paid model call on every start.
     return SkillScanner(analyzers=[judge], policy=policy)
 
 
-def ai_reply(result, _work_dir: str) -> dict:
-    """The judge's findings with their votes, plus the tokens the scan used.
+# Where Cisco also looks for a file SKILL.md names, in its order (format_referenced_files).
+_REFERENCE_FOLDERS = ("rules", "references", "assets", "templates")
 
-    Not SARIF: Cisco's SARIF report drops both the votes and the fact that the
-    judge failed, so a failed scan would read as a clean one.
+_NOT_IN_FULL = "LLM_CONTEXT_BUDGET_EXCEEDED"
+
+
+def _names_in_prompt(path: str, paths: set[str]) -> list[str]:
+    """The names Cisco may have used for one file: its path, or how SKILL.md refers to it."""
+    names = [path, f"./{path}"]
+    folder, _, rest = path.partition("/")
+    if folder in _REFERENCE_FOLDERS and rest:
+        earlier = [rest] + [f"{f}/{rest}" for f in _REFERENCE_FOLDERS[:_REFERENCE_FOLDERS.index(folder)]]
+        if not paths.intersection(earlier):  # otherwise that name means one of those files
+            names.append(rest)
+    return names
+
+
+def files_not_read(result, skill_dir: str, judge) -> dict:
+    """The files the judge saw only in part, and the ones it never saw.
+
+    Cisco sends the model SKILL.md, the scripts, and the files SKILL.md names, up
+    to a size limit. It gives a notice for a file it left out for its size, but
+    none for a document SKILL.md does not name, so a scan could look clean with a
+    file unread. This compares every file with what went into the prompt.
+    """
+    from skill_scanner.core.analyzers.llm_prompt_builder import source_evidence_id
+
+    root = Path(skill_dir)
+    paths = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and p.stat().st_size > 0}
+    notices = {(f.file_path or "").removesuffix(" (instruction body)")
+               for f in result.findings if f.rule_id == _NOT_IN_FULL}
+    partly_read, unread = [], []
+    for path in sorted(paths):
+        names = _names_in_prompt(path, paths)
+        if not any(source_evidence_id(name) in judge._allowed_evidence_ids for name in names):
+            unread.append(path)
+        elif notices.intersection(names):
+            partly_read.append(path)
+    return {"partlyRead": partly_read, "unread": unread}
+
+
+def ai_reply(result, _work_dir: str, skill_dir: str, scanner) -> dict:
+    """The judge's findings, the files it did not read, and the tokens the scan used.
+
+    Not SARIF: Cisco's SARIF report drops the fact that the judge failed, so a
+    failed scan would read as a clean one.
     """
     failed = next((f for f in result.findings if f.rule_id == "LLM_ANALYSIS_FAILED"), None)
     if failed:
@@ -109,11 +149,10 @@ def ai_reply(result, _work_dir: str) -> dict:
                 "description": f.description,
                 "filePath": f.file_path,
                 "line": f.line_number,
-                "votes": f.metadata.get("consensus_votes"),
-                "runs": f.metadata.get("consensus_total_runs"),
             }
-            for f in result.findings
+            for f in result.findings if f.rule_id != _NOT_IN_FULL  # reported as files below
         ],
+        **files_not_read(result, skill_dir, scanner.analyzers[0]),
         "usage": result.llm_usage,
     }
 
@@ -139,7 +178,7 @@ def run(conn, scanner_factory, make_reply=sarif_reply) -> None:
             # work dir lets the parent clean up even after it has killed this process.
             tempfile.tempdir = work_dir
             result = scanner.scan_skill(Path(skill_dir), lenient=True)
-            reply = ("ok", make_reply(result, work_dir))
+            reply = ("ok", make_reply(result, work_dir, skill_dir, scanner))
         except Exception as exc:  # noqa: BLE001 — reported to the caller, not swallowed
             log.error("scan failed: %s\n%s", exc, traceback.format_exc())
             reply = ("error", (type(exc).__name__, str(exc)))

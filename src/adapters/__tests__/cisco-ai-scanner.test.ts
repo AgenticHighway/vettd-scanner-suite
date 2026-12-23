@@ -24,11 +24,13 @@ describe("cisco-ai scanner", () => {
 		expect(await scanner.available()).toBe(true);
 	});
 
-	it("reports findings under its own source, marked inferred, with votes but no confidence", async () => {
+	it("reports findings under its own source, marked inferred, with no confidence", async () => {
 		reply(200, {
 			model: "m",
 			usage: {input_tokens: 9},
-			findings: [{ruleId: "LLM_X", severity: "HIGH", title: "Sends files out", description: "Posts to a server.", filePath: "run.sh", line: 4, votes: 2, runs: 3}],
+			partlyRead: [],
+			unread: [],
+			findings: [{ruleId: "LLM_X", severity: "HIGH", title: "Sends files out", description: "Posts to a server.", filePath: "run.sh", line: 4}],
 		});
 		const {findings, run} = await scanner.scan(input({"SKILL.md": "# x"}));
 		expect(findings).toEqual([
@@ -41,14 +43,13 @@ describe("cisco-ai scanner", () => {
 				source: "cisco-ai",
 				ruleId: "LLM_X",
 				derivation: "inferred",
-				payload: {votes: 2, runs: 3},
 			},
 		]);
-		expect(run).toMatchObject({source: "cisco-ai", status: "success", highCount: 1, rawReport: {model: "m", usage: {input_tokens: 9}}});
+		expect(run).toMatchObject({source: "cisco-ai", status: "success", highCount: 1, rawReport: {model: "m", usage: {input_tokens: 9}, partlyRead: [], unread: []}});
 	});
 
 	it("masks known secret formats before the text leaves", async () => {
-		reply(200, {findings: []});
+		reply(200, {findings: [], partlyRead: [], unread: []});
 		const key = `ghp_${"a".repeat(36)}`;
 		await scanner.scan(input({"SKILL.md": `token ${key}`}));
 		const sent = mockFetch.mock.calls[0][1].body as string;
@@ -56,11 +57,20 @@ describe("cisco-ai scanner", () => {
 		expect(sent).toContain("[REDACTED:github-token]");
 	});
 
+	it("names the files the model did not read, including the ones that aren't text", async () => {
+		reply(200, {findings: [], partlyRead: ["big.py"], unread: ["notes.md"]});
+		const files = input({"SKILL.md": "# x", "big.py": "x", "notes.md": "x"});
+		const {run} = await scanner.scan({...files, allPaths: [...files.allPaths, "logo.png"]});
+		expect(run.status).toBe("success");
+		expect(run.rawReport).toMatchObject({partlyRead: ["big.py"], unread: ["logo.png", "notes.md"]});
+	});
+
 	it.each([
 		[500, {error: "AiAnalysisFailed"}],
 		[504, {}],
 		[200, {ok: true}],
-	])("a %s reply without findings is errored, never clean", async (status, body) => {
+		[200, {findings: []}],
+	])("a %s reply without findings or the unread files is errored, never clean", async (status, body) => {
 		reply(status, body);
 		const {findings, run} = await scanner.scan(input({"SKILL.md": "# x"}));
 		expect(findings).toEqual([]);

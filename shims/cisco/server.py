@@ -22,9 +22,8 @@ Pool size is CISCO_SHIM_CONCURRENCY (default 1) and must be >= the suite's
 POST /scan-ai runs Cisco's LLM judge instead of its rules. It is off, and
 answers 404, unless CISCO_SHIM_AI_MODEL names a model (a LiteLLM id, or
 bedrock-mantle/<id> for Gemma 4 on Bedrock, signed with the task's AWS role). It
-costs money and its answers can differ between runs, so each scan asks the model
-CISCO_SHIM_AI_RUNS times (default 3) and keeps what most runs agree on. Such a
-scan is killed after CISCO_SHIM_AI_TIMEOUT_MS (default 65000), and
+costs money. The reply names every file the judge saw only in part (partlyRead)
+or not at all (unread). Such a scan is killed after CISCO_SHIM_AI_TIMEOUT_MS (default 65000), and
 CISCO_SHIM_AI_CONCURRENCY (default 1) of them run at once.
 
 Run standalone (python3 shims/cisco/server.py); the suite's cisco adapter
@@ -218,7 +217,6 @@ if __name__ == "__main__":
     pool = ScannerPool(_read_positive_int("CISCO_SHIM_CONCURRENCY", 1))
     ai_model = os.environ.get("CISCO_SHIM_AI_MODEL") or None
     ai_timeout_s = _read_positive_int("CISCO_SHIM_AI_TIMEOUT_MS", 65_000) / 1000
-    _read_positive_int("CISCO_SHIM_AI_RUNS", 3)  # read by the worker; fail here, at startup
     ai_pool = None
     if ai_model:
         ai_pool = ScannerPool(_read_positive_int("CISCO_SHIM_AI_CONCURRENCY", 1),

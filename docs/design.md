@@ -215,11 +215,14 @@ Environment-variable carve-outs (deliberately **not** in the TOML):
   `[scanners.cisco].scan_timeout_ms`, or a scan can go on after the suite has
   stopped waiting for it.
 - `CISCO_SHIM_AI_MODEL` — turns on the shim's `POST /scan-ai` (Cisco's LLM judge) and names its
-  model. Unset, the judge is off and a `cisco-ai` run is `skipped`. `CISCO_SHIM_AI_RUNS` (default
-  3) is how many times each scan asks the model; a finding needs most of those runs to agree.
+  model. Unset, the judge is off and a `cisco-ai` run is `skipped`. Each scan asks the
+  model once: in a test on 100 public skills, one reading caught the same planted attacks as three.
   `CISCO_SHIM_AI_TIMEOUT_MS` (default 65000) must stay below `[scanners.cisco_ai].scan_timeout_ms`.
   `CISCO_SHIM_AI_CONCURRENCY` (default 1) is a second worker pool, so it adds memory. The run's
-  `rawReport` holds the model and the tokens used, which is what a scan really cost.
+  `rawReport` holds the model, the tokens used, and the files the judge did not read: `partlyRead`
+  (excerpts only) and `unread`. Cisco sends the model `SKILL.md`, the scripts and the files
+  `SKILL.md` names, up to a size limit, so "no findings" says nothing about an unread file and a
+  client must show the list. A reply without it is `errored`.
 
 ## Local deployment (Docker Compose)
 

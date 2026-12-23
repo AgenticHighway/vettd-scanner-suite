@@ -156,14 +156,14 @@ def ai_shim():
     judge.close()
 
 
-def test_an_ai_scan_reports_votes_model_and_tokens(ai_shim):
-    status, body = post_scan(ai_shim, {"SKILL.md": "judged 2"}, "/scan-ai")
+def test_an_ai_scan_reports_findings_unread_files_model_and_tokens(ai_shim):
+    status, body = post_scan(ai_shim, {"SKILL.md": "judged", "notes.md": "x"}, "/scan-ai")
     assert status == 200, body
     assert body["model"] == "stub/model"
     assert body["usage"]["input_tokens"] == 100
     [finding] = body["findings"]
     assert (finding["ruleId"], finding["severity"]) == ("LLM_DATA_EXFILTRATION", "HIGH")
-    assert (finding["votes"], finding["runs"]) == (2, 3)
+    assert (body["partlyRead"], body["unread"]) == ([], ["notes.md"])
 
 
 def test_a_failed_ai_scan_is_an_error_not_a_clean_result(ai_shim):

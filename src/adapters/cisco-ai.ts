@@ -19,12 +19,13 @@ interface ShimFinding {
 	description: string;
 	filePath?: string | null;
 	line?: number | null;
-	votes?: number | null;
-	runs?: number | null;
 }
 
 interface ShimReply {
 	findings: ShimFinding[];
+	/** Files the model saw only as excerpts, and files it never saw. */
+	partlyRead: string[];
+	unread: string[];
 	usage?: Record<string, number> | null;
 	model?: string;
 	version?: string;
@@ -50,14 +51,11 @@ function toFinding(f: ShimFinding): AssetFinding {
 		source: CISCO_AI_SOURCE_ID,
 		ruleId: f.ruleId,
 		derivation: "inferred",
-		// `confidence` stays unset on purpose: agreement between runs of one model says how stable
-		// an answer is, not how likely it is to be right. The votes travel as they are.
-		payload: {votes: f.votes ?? null, runs: f.runs ?? null},
 	};
 }
 
-function output(status: "success" | "errored", startedAt: number, rest: {findings?: AssetFinding[]; error?: string; reply?: ShimReply} = {}): ScannerOutput {
-	const {findings = [], error, reply} = rest;
+function output(status: "success" | "errored", startedAt: number, rest: {findings?: AssetFinding[]; error?: string; reply?: ShimReply; unread?: string[]} = {}): ScannerOutput {
+	const {findings = [], error, reply, unread} = rest;
 	return {
 		findings,
 		run: {
@@ -67,7 +65,7 @@ function output(status: "success" | "errored", startedAt: number, rest: {finding
 			findingCount: findings.length,
 			criticalCount: findings.filter((f) => f.severity === "critical").length,
 			highCount: findings.filter((f) => f.severity === "critical" || f.severity === "high").length,
-			rawReport: reply ? {model: reply.model ?? null, usage: reply.usage ?? null} : undefined,
+			rawReport: reply ? {model: reply.model ?? null, usage: reply.usage ?? null, partlyRead: reply.partlyRead, unread} : undefined,
 			error,
 			durationMs: Date.now() - startedAt,
 			scannedAt: new Date(startedAt),
@@ -118,7 +116,11 @@ export function createCiscoAiScanner(cfg: CiscoAiScannerConfig): SkillScanner {
 			}
 			// A reply without findings is a broken reply, never a clean skill.
 			if (!Array.isArray(reply.findings)) return output("errored", startedAt, {error: "shim reply has no findings list"});
-			return output("success", startedAt, {findings: reply.findings.map(toFinding), reply});
+			// Nor is one that doesn't say what went unread: a file nobody read must never look checked.
+			if (!Array.isArray(reply.unread) || !Array.isArray(reply.partlyRead)) return output("errored", startedAt, {error: "shim reply does not say which files went unread"});
+			// Files that aren't text never reach the shim, so nothing read them either.
+			const unread = [...new Set([...reply.unread, ...input.allPaths.filter((path) => !input.textFiles.has(path))])].sort();
+			return output("success", startedAt, {findings: reply.findings.map(toFinding), reply, unread});
 		},
 	};
 }
