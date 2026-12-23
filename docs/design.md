@@ -200,14 +200,19 @@ Environment-variable carve-outs (deliberately **not** in the TOML):
 - `LOG_LEVEL`, `LOG_PRETTY` — operator log plumbing, not scanner config.
 - `VETTD_SHIM_PORT`, `CISCO_SHIM_PORT` — belong to the shim *processes*; the
   suite only knows the URLs its adapters dial.
-- `CISCO_SHIM_CONCURRENCY` — the cisco shim's scanner-pool size (default 1).
+- `CISCO_SHIM_CONCURRENCY` — the cisco shim's worker-pool size (default 1).
   Belongs to the shim *process*, like `CISCO_SHIM_PORT`: the shim hands each
-  request an exclusively checked-out `SkillScanner` because instances carry
-  per-scan mutable state (see `shims/cisco/scanner_pool.py`). Keep it at or
-  above `[scanners.cisco].concurrency` — a lower value is safe but serializes
-  scans inside the shim. In prod it is set on the `cisco-skill-shim` container
+  request an exclusively checked-out worker process with its own `SkillScanner`,
+  because instances carry per-scan mutable state and a process can be killed
+  (see `shims/cisco/scanner_pool.py`). Keep it at or above
+  `[scanners.cisco].concurrency` — a lower value is safe but serializes scans
+  inside the shim. In prod it is set on the `cisco-skill-shim` container
   in the ECS task definition, which `deploy.yml` never rewrites (it patches
   images only), so the value survives deploys and must be changed by hand.
+- `CISCO_SHIM_SCAN_TIMEOUT_MS` — how long the cisco shim lets a scan run before
+  it kills the worker and answers 504 (default 28000). Keep it below
+  `[scanners.cisco].scan_timeout_ms`, or a scan can go on after the suite has
+  stopped waiting for it.
 
 ## Local deployment (Docker Compose)
 

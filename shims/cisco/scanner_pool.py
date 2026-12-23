@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pool of pre-built SkillScanner instances for the cisco shim.
+Pool of worker processes for the cisco shim, one SkillScanner each.
 
 WHY A POOL (vettd-scanner-suite#23): a SkillScanner is not safe to share
 across concurrent scans. It owns per-scan mutable state that is written during
@@ -19,83 +19,153 @@ property of Cisco's default policy, not of our code, and it would break
 silently the moment an analyzer is enabled upstream. Exclusive checkout makes
 the question moot.
 
-WHY NOT A FRESH INSTANCE PER REQUEST: SkillScanner() costs ~290ms to build
-(YaraScanner compiles its rule set from disk in __init__, uncached) — roughly
-a 35% penalty on an ~811ms median scan. The pool pays it once per instance at
-startup instead.
+WHY PROCESSES, NOT THREADS: a Python thread cannot be stopped from outside. A
+scan the suite had stopped waiting for used to run on, holding its slot and the
+CPU until it finished by itself. A process can be killed, so a scan that
+overruns ends at its deadline and its slot gets a fresh worker.
+
+WHY NOT A FRESH PROCESS PER REQUEST: importing skill_scanner costs ~2.8s and
+SkillScanner() another ~290ms (YaraScanner compiles its rules in __init__),
+against an ~811ms median scan. The pool pays both once per worker.
 """
 
 from __future__ import annotations
 
 import logging
+import multiprocessing
+import os
 import queue
-import tempfile
-from collections.abc import Iterator
-from contextlib import contextmanager
+import signal
+import time
+from collections.abc import Callable
 from pathlib import Path
 
-from skill_scanner.core.scanner import SkillScanner
+import scan_worker
 
 log = logging.getLogger(__name__)
 
-_WARM_UP_SKILL = """---
-name: warm-up
-description: Throwaway skill scanned once at startup to force lazy imports.
----
-# Warm up
-"""
+# spawn, not fork: the shim is threaded, and forking a threaded process can
+# copy a lock that no thread in the child will ever release.
+_MP = multiprocessing.get_context("spawn")
 
 
-def warm_up(scanner: SkillScanner) -> None:
-    """Run one throwaway scan to pay process-wide lazy-init costs up front.
+class ScanTimeout(Exception):
+    """The scan did not finish before its deadline."""
 
-    The first scan in a process costs ~400ms instead of ~6ms because
-    skill_scanner.core.file_magic._get_magika() lazily builds a Magika/ONNX
-    object into a MODULE-LEVEL global on first use. That global is shared by
-    every SkillScanner in the process, so warming one instance warms them all.
 
-    Doing this before the server accepts traffic buys two things: the first
-    real request does not eat the 400ms, and concurrent first requests cannot
-    race on _get_magika()'s unguarded check-then-set.
+class WorkerDied(Exception):
+    """The worker process ended without answering (a crash or the OOM killer)."""
 
-    Warm-up failure is logged and swallowed — it is an optimisation, never a
-    reason to refuse to start.
-    """
-    try:
-        with tempfile.TemporaryDirectory(prefix="cisco-shim-warmup-") as tmp:
-            (Path(tmp) / "SKILL.md").write_text(_WARM_UP_SKILL, encoding="utf-8")
-            scanner.scan_skill(Path(tmp), lenient=True)
-    except Exception as exc:  # noqa: BLE001 — never block startup on warm-up
-        log.warning("scanner warm-up failed (continuing): %s", exc)
+
+class ScanFailed(Exception):
+    """The scanner raised. Carries the original exception's type name."""
+
+    def __init__(self, exception_type: str, message: str) -> None:
+        super().__init__(message)
+        self.exception_type = exception_type
+
+
+class _Worker:
+    """Parent-side handle on one worker process. Used by one request at a time."""
+
+    def __init__(self, scanner_factory: Callable) -> None:
+        self._scanner_factory = scanner_factory
+        self._start()
+
+    def _start(self) -> None:
+        self._ready = False
+        self._conn, child_conn = _MP.Pipe()
+        self._process = _MP.Process(
+            target=scan_worker.run, args=(child_conn, self._scanner_factory), daemon=True)
+        self._process.start()
+        # Drop our copy, so recv() sees EOF as soon as the worker dies.
+        child_conn.close()
+
+    def _restart(self) -> None:
+        """Kill the worker and start another, without waiting for it to be ready."""
+        try:
+            os.killpg(self._process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # not in its own group yet, or already gone
+        self._process.kill()
+        self._process.join()
+        self._conn.close()
+        self._start()
+
+    def _receive(self, deadline: float | None):
+        timeout = None if deadline is None else max(0.0, deadline - time.monotonic())
+        if not self._conn.poll(timeout):
+            raise ScanTimeout("scan did not finish in time")
+        return self._conn.recv()
+
+    def wait_ready(self, deadline: float | None = None) -> None:
+        """Block until the scanner is built. Never kills a worker for starting slowly."""
+        if self._ready:
+            return
+        try:
+            self._receive(deadline)
+        except (EOFError, OSError) as exc:
+            self._restart()
+            raise WorkerDied("scanner worker failed to start") from exc
+        self._ready = True
+
+    def scan(self, skill_dir: Path, work_dir: Path, deadline: float) -> dict:
+        self.wait_ready(deadline)
+        try:
+            self._conn.send((str(skill_dir), str(work_dir)))
+            status, payload = self._receive(deadline)
+        except ScanTimeout:
+            log.error("scan overran its deadline, killing the worker")
+            self._restart()
+            raise
+        except (EOFError, OSError) as exc:
+            self._restart()
+            raise WorkerDied("scanner worker died during the scan") from exc
+        if status == "error":
+            raise ScanFailed(*payload)
+        return payload
+
+    def close(self) -> None:
+        self._process.kill()
+        self._process.join()
+        self._conn.close()
 
 
 class ScannerPool:
-    """Fixed-size pool of SkillScanner instances, checked out exclusively."""
+    """Fixed-size pool of scanner workers, checked out exclusively."""
 
-    def __init__(self, size: int) -> None:
+    def __init__(self, size: int, scanner_factory: Callable = scan_worker.build_scanner) -> None:
         if size < 1:
             raise ValueError(f"pool size must be >= 1, got {size}")
-        self._free: queue.Queue = queue.Queue(maxsize=size)
-        for _ in range(size):
-            self._free.put(SkillScanner())
         self._size = size
+        self._workers = [_Worker(scanner_factory) for _ in range(size)]
+        self._free: queue.Queue[_Worker] = queue.Queue(maxsize=size)
+        for worker in self._workers:
+            # Raises if a scanner cannot be built: the shim must not start then.
+            worker.wait_ready()
+            self._free.put(worker)
 
     @property
     def size(self) -> int:
         return self._size
 
-    @contextmanager
-    def acquire(self) -> Iterator[SkillScanner]:
-        """Check out a scanner for exclusive use, blocking until one is free.
+    def scan(self, skill_dir: Path, work_dir: Path, deadline: float) -> dict:
+        """Scan `skill_dir` and return its SARIF, or raise by `deadline`.
 
-        Blocking rather than erroring is deliberate. The TypeScript adapter
-        already caps in-flight scans at [scanners.cisco].concurrency and applies
-        its own scan_timeout_ms, so the only way to find an empty pool is a
-        misconfiguration where that value exceeds this pool's size — and
-        degrading to serialization there is strictly better than failing scans.
+        `deadline` is a time.monotonic() value and covers the wait for a free
+        worker too. The TypeScript adapter already caps in-flight scans at
+        [scanners.cisco].concurrency, so that wait only happens when the value
+        exceeds this pool's size, or while a killed worker is being replaced.
         """
-        scanner = self._free.get()
         try:
-            yield scanner
+            worker = self._free.get(timeout=max(0.0, deadline - time.monotonic()))
+        except queue.Empty:
+            raise ScanTimeout("no scanner came free in time") from None
+        try:
+            return worker.scan(skill_dir, work_dir, deadline)
         finally:
-            self._free.put(scanner)
+            self._free.put(worker)
+
+    def close(self) -> None:
+        for worker in self._workers:
+            worker.close()

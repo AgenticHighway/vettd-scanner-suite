@@ -6,15 +6,18 @@ Wraps the cisco-ai-skill-scanner Python API in a minimal http.server so the
 TypeScript adapter can call it over localhost without spawning a new Python
 process per scan. Python startup (~2.8s) is paid once; each warm scan is ~0.2s.
 
-GOTCHA: skill_scanner.core.* is an internal (non-public) API. Re-validate
-import paths whenever cisco-ai-skill-scanner is upgraded.
+Scans run in worker processes, never in this one (see scanner_pool.py). A scan
+still running CISCO_SHIM_SCAN_TIMEOUT_MS after its request arrived (default
+28000) is killed and answered with a 504. Keep that value below the suite's
+[scanners.cisco].scan_timeout_ms (30000), so the shim always ends a scan before
+the suite stops waiting for it.
 
-GOTCHA: SkillScanner instances are NOT safe to share across concurrent scans
-(see scanner_pool.py for the specific mutable state). Each request checks one
-out of a ScannerPool for exclusive use; pool size is CISCO_SHIM_CONCURRENCY
-(default 1) and must be >= the suite's [scanners.cisco].concurrency, or scans
-serialize inside this process. SARIFReporter is deliberately still a shared
-singleton — it holds only immutable config.
+GOTCHA: skill_scanner.core.* is an internal (non-public) API, used only in
+scan_worker.py. Re-validate import paths whenever cisco-ai-skill-scanner is
+upgraded.
+
+Pool size is CISCO_SHIM_CONCURRENCY (default 1) and must be >= the suite's
+[scanners.cisco].concurrency, or scans wait for each other here.
 
 Run standalone (python3 shims/cisco/server.py); the suite's cisco adapter
 connects to it via [scanners.cisco].shim_url in scanner-suite.toml. Binds to
@@ -28,20 +31,14 @@ import logging
 import os
 import shutil
 import tempfile
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-# ---------------------------------------------------------------------------
-# One-time initialisation — cost paid at shim startup, not per scan
-# ---------------------------------------------------------------------------
-
-from skill_scanner.core.reporters.sarif_reporter import SARIFReporter  # noqa: E402
-
-from scanner_pool import ScannerPool, warm_up  # noqa: E402
+from scanner_pool import ScanFailed, ScannerPool, ScanTimeout
 
 _SCANNER_VERSION: str = importlib.metadata.version("cisco-ai-skill-scanner")
-_sarif_reporter = SARIFReporter()
 
 PORT = int(os.environ.get("CISCO_SHIM_PORT", "8787"))
 
@@ -100,6 +97,7 @@ class ShimHandler(BaseHTTPRequestHandler):
         self._handle_scan()
 
     def _handle_scan(self) -> None:
+        deadline = time.monotonic() + self.server.scan_timeout_s
         length = int(self.headers.get("Content-Length", 0))
         if length == 0:
             self._send_json(400, {"ok": False, "error": "empty body",
@@ -120,6 +118,8 @@ class ShimHandler(BaseHTTPRequestHandler):
             return
 
         tmp_dir = tempfile.mkdtemp(prefix="cisco-shim-")
+        # Scratch space for the worker, kept out of the scanned directory.
+        work_dir = tempfile.mkdtemp(prefix="cisco-shim-work-")
         try:
             # Write skill files to a clean temp dir
             for name, content in files.items():
@@ -133,29 +133,30 @@ class ShimHandler(BaseHTTPRequestHandler):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(str(content), encoding="utf-8")
 
-            # Exclusive checkout — see scanner_pool.py for why sharing is unsafe
-            with self.server.pool.acquire() as scanner:
-                result = scanner.scan_skill(Path(tmp_dir), lenient=True)
-
-            # Write SARIF to a temp file within the temp dir, then load as dict
-            sarif_path = os.path.join(tmp_dir, "output.sarif")
-            _sarif_reporter.save_report(result, sarif_path)
-            with open(sarif_path, encoding="utf-8") as f:
-                sarif = json.load(f)
-
+            sarif = self.server.pool.scan(Path(tmp_dir), Path(work_dir), deadline)
             self._send_json(200, {"ok": True, "sarif": sarif,
                                   "version": _SCANNER_VERSION})
 
-        except MemoryError as exc:
-            log.error("OOM during scan: %s", exc)
-            self._send_json(503, {"ok": False, "error": "out of memory",
-                                  "exception_type": "MemoryError"})
+        except ScanTimeout as exc:
+            log.error("scan timed out: %s", exc)
+            self._send_json(504, {"ok": False, "error": str(exc),
+                                  "exception_type": "ScanTimeout"})
+        except ScanFailed as exc:
+            if exc.exception_type == "MemoryError":
+                log.error("OOM during scan: %s", exc)
+                self._send_json(503, {"ok": False, "error": "out of memory",
+                                      "exception_type": "MemoryError"})
+            else:
+                # The worker has already logged the traceback.
+                self._send_json(500, {"ok": False, "error": str(exc),
+                                      "exception_type": exc.exception_type})
         except Exception as exc:
             log.error("scan failed: %s\n%s", exc, traceback.format_exc())
             self._send_json(500, {"ok": False, "error": str(exc),
                                   "exception_type": type(exc).__name__})
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+            shutil.rmtree(work_dir, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
@@ -166,24 +167,25 @@ class ShimHandler(BaseHTTPRequestHandler):
 class ShimServer(ThreadingHTTPServer):
     """Threaded HTTP server carrying the scanner pool its handlers share."""
 
-    # One thread per request. Daemonised so a scan blocked on acquire() can
+    # One thread per request. Daemonised so a request waiting for a worker can
     # never keep the process alive after shutdown.
     daemon_threads = True
 
-    def __init__(self, address, pool):
+    def __init__(self, address, pool, scan_timeout_s):
         self.pool = pool
+        self.scan_timeout_s = scan_timeout_s
         super().__init__(address, ShimHandler)
 
 
-def _read_concurrency() -> int:
-    """Pool size from CISCO_SHIM_CONCURRENCY. Fails loudly on a bad value."""
-    raw = os.environ.get("CISCO_SHIM_CONCURRENCY", "1")
+def _read_positive_int(name: str, default: int) -> int:
+    """A whole number >= 1 from the environment. Fails loudly on a bad value."""
+    raw = os.environ.get(name, str(default))
     try:
         value = int(raw)
     except ValueError:
-        raise SystemExit(f"[cisco-shim] CISCO_SHIM_CONCURRENCY must be an integer, got {raw!r}")
+        raise SystemExit(f"[cisco-shim] {name} must be an integer, got {raw!r}")
     if value < 1:
-        raise SystemExit(f"[cisco-shim] CISCO_SHIM_CONCURRENCY must be >= 1, got {value}")
+        raise SystemExit(f"[cisco-shim] {name} must be >= 1, got {value}")
     return value
 
 
@@ -193,13 +195,12 @@ def _read_concurrency() -> int:
 
 if __name__ == "__main__":
     HOST = os.environ.get("CISCO_SHIM_BIND", "127.0.0.1")
-    pool = ScannerPool(_read_concurrency())
-    # Pay the process-wide lazy-init cost before accepting traffic.
-    with pool.acquire() as _warm_scanner:
-        warm_up(_warm_scanner)
-    server = ShimServer((HOST, PORT), pool)
-    log.info("listening on %s:%d (cisco-ai-skill-scanner %s, pool=%d)",
-              HOST, PORT, _SCANNER_VERSION, pool.size)
+    scan_timeout_s = _read_positive_int("CISCO_SHIM_SCAN_TIMEOUT_MS", 28_000) / 1000
+    # Returns once every worker has built and warmed its scanner.
+    pool = ScannerPool(_read_positive_int("CISCO_SHIM_CONCURRENCY", 1))
+    server = ShimServer((HOST, PORT), pool, scan_timeout_s)
+    log.info("listening on %s:%d (cisco-ai-skill-scanner %s, pool=%d, scan timeout %.0fs)",
+              HOST, PORT, _SCANNER_VERSION, pool.size, scan_timeout_s)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
