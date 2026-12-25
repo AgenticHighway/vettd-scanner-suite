@@ -49,8 +49,9 @@ queue_depth = 50
 enabled = false
 shim_url = "http://127.0.0.1:8787"
 health_timeout_ms = 2000
-# Keep above the shim's CISCO_SHIM_AI_TIMEOUT_MS (65000) and below total_deadline_ms.
-scan_timeout_ms = 70000
+# Keep above the shim's CISCO_SHIM_AI_TIMEOUT_MS (45000). A job may first wait 20 seconds for its
+# turn, and vettd gives up after 75.
+scan_timeout_ms = 50000
 
 [scanners.socket]
 # Socket.dev dependency analysis (external SaaS; requires SOCKET_API_KEY).

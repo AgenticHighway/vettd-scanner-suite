@@ -144,6 +144,17 @@ def test_the_ai_judge_is_off_unless_configured(stub_shim):
     assert status == 404
 
 
+def test_a_judge_that_cannot_start_leaves_the_rules_scan_up():
+    judge = server.build_ai_pool(1, stub_scanners.build_broken)
+    assert judge is None
+    rules = ScannerPool(1, stub_scanners.build)
+    shim_server = server.ShimServer(("127.0.0.1", 0), rules, 30, ai_pool=judge, ai_model="bad/model")
+    with running(shim_server) as address:
+        assert post_scan(address, {"SKILL.md": "ok"})[0] == 200
+        assert post_scan(address, {"SKILL.md": "ok"}, "/scan-ai")[0] == 404
+    rules.close()
+
+
 @pytest.fixture(scope="module")
 def ai_shim():
     rules = ScannerPool(1, stub_scanners.build)

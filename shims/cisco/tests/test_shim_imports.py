@@ -72,6 +72,7 @@ def test_every_file_the_judge_did_not_read_is_named(monkeypatch, tmp_path):
         "unnamed.md": "in-unnamed",
         "data.json": '{"in": "data"}',
         "empty.md": "",
+        "references/MANIFEST": "in-manifest",
     }
     for name, text in files.items():
         (tmp_path / name).parent.mkdir(exist_ok=True)
@@ -79,8 +80,8 @@ def test_every_file_the_judge_did_not_read_is_named(monkeypatch, tmp_path):
     reply = scan_worker.ai_reply(scanner.scan_skill(tmp_path, lenient=True), "", str(tmp_path), scanner)
     assert reply["findings"] == []
     assert reply["partlyRead"] == ["long.py"]
-    assert reply["unread"] == ["data.json", "huge.md", "unnamed.md"]
+    assert reply["unread"] == ["data.json", "huge.md", "references/MANIFEST", "unnamed.md"]
     # And that is what really went to the model.
     [prompt] = prompts
     assert all(mark in prompt for mark in ("in-run-sh", "in-named", "in-short", "in-dot", "in-long-py"))
-    assert not any(mark in prompt for mark in ("in-huge", "in-unnamed", '"in": "data"'))
+    assert not any(mark in prompt for mark in ("in-huge", "in-unnamed", "in-manifest", '"in": "data"'))

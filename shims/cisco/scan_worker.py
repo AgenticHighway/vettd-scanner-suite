@@ -107,7 +107,8 @@ def _names_in_prompt(path: str, paths: set[str]) -> list[str]:
         earlier = [rest] + [f"{f}/{rest}" for f in _REFERENCE_FOLDERS[:_REFERENCE_FOLDERS.index(folder)]]
         if not paths.intersection(earlier):  # otherwise that name means one of those files
             names.append(rest)
-    return names
+    # Cisco calls SKILL.md's own header "MANIFEST", so that name never shows a file was read.
+    return [name for name in names if name != "MANIFEST"]
 
 
 def files_not_read(result, skill_dir: str, judge) -> dict:

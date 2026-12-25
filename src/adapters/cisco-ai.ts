@@ -91,7 +91,15 @@ export function createCiscoAiScanner(cfg: CiscoAiScannerConfig): SkillScanner {
 		async scan(input: ScannerInput): Promise<ScannerOutput> {
 			const startedAt = Date.now();
 			// The text leaves for a model, so known secret formats are masked first, as for System 1.
-			const files = Object.fromEntries([...input.textFiles].filter(([name]) => name).map(([name, text]) => [name, redactSecrets(text).text]));
+			// A masked key block can hide any text between its markers, so such a file was read only in part.
+			const files: Record<string, string> = {};
+			const masked: string[] = [];
+			for (const [name, original] of input.textFiles) {
+				if (!name) continue;
+				const {text, counts} = redactSecrets(original);
+				files[name] = text;
+				if (counts["private-key"]) masked.push(name);
+			}
 			let response: Response;
 			try {
 				response = await fetch(`${cfg.shimUrl}/scan-ai`, {
@@ -120,7 +128,8 @@ export function createCiscoAiScanner(cfg: CiscoAiScannerConfig): SkillScanner {
 			if (!Array.isArray(reply.unread) || !Array.isArray(reply.partlyRead)) return output("errored", startedAt, {error: "shim reply does not say which files went unread"});
 			// Files that aren't text never reach the shim, so nothing read them either.
 			const unread = [...new Set([...reply.unread, ...input.allPaths.filter((path) => !input.textFiles.has(path))])].sort();
-			return output("success", startedAt, {findings: reply.findings.map(toFinding), reply, unread});
+			const partlyRead = [...new Set([...reply.partlyRead, ...masked])].filter((path) => !unread.includes(path)).sort();
+			return output("success", startedAt, {findings: reply.findings.map(toFinding), reply: {...reply, partlyRead}, unread});
 		},
 	};
 }

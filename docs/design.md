@@ -185,7 +185,7 @@ explicit.
 | `scanners.cisco.*` | as vettd, shim on `8787` | Cisco AI Defense via Python shim |
 | `scanners.cisco.concurrency` | `1` | Cisco scans allowed to run at once (≤ the shim's pool size) |
 | `scanners.cisco.queue_depth` | `50` | Waiters beyond the in-flight scans before runs skip |
-| `scanners.cisco_ai.*` | as vettd, shim on `8787`, `scan_timeout_ms` `70000` | Cisco's LLM judge (`cisco-ai`); off, and even when enabled it runs only for a job that names it in `includeScanners` |
+| `scanners.cisco_ai.*` | as vettd, shim on `8787`, `scan_timeout_ms` `50000` | Cisco's LLM judge (`cisco-ai`); off, and even when enabled it runs only for a job that names it in `includeScanners` |
 | `scanners.socket.enabled` | `false` | Socket.dev SaaS |
 | `scanners.socket.timeout_ms` | `30000` | API call timeout |
 | `scanners.system1.enabled` | `false` | System 1 typed-question scan (OpenRouter Decisions API) |
@@ -217,10 +217,14 @@ Environment-variable carve-outs (deliberately **not** in the TOML):
 - `CISCO_SHIM_AI_MODEL` — turns on the shim's `POST /scan-ai` (Cisco's LLM judge) and names its
   model. Unset, the judge is off and a `cisco-ai` run is `skipped`. Each scan asks the
   model once: in a test on 100 public skills, one reading caught the same planted attacks as three.
-  `CISCO_SHIM_AI_TIMEOUT_MS` (default 65000) must stay below `[scanners.cisco_ai].scan_timeout_ms`.
-  `CISCO_SHIM_AI_CONCURRENCY` (default 1) is a second worker pool, so it adds memory. The run's
+  `CISCO_SHIM_AI_TIMEOUT_MS` (default 45000; in that test three readings together took 28 seconds at most) must stay below `[scanners.cisco_ai].scan_timeout_ms`.
+  `CISCO_SHIM_AI_CONCURRENCY` (default 1) is a second worker pool, so it adds memory. If the pool
+  can't start (such as a missing key), the shim logs an error and goes on without the judge. A
+  mistyped Bedrock model does start, and then every scan is `errored`, so run one before relying on it. The suite runs jobs that ask for an opt-in scanner one at a time in a lane of their own,
+  outside `[jobs].max_concurrent`, and fails one that waited over 20 seconds instead of paying for
+  an answer its caller no longer waits for. The run's
   `rawReport` holds the model, the tokens used, and the files the judge did not read: `partlyRead`
-  (excerpts only) and `unread`. Cisco sends the model `SKILL.md`, the scripts and the files
+  (excerpts only, or a masked private key block) and `unread`. Cisco sends the model `SKILL.md`, the scripts and the files
   `SKILL.md` names, up to a size limit, so "no findings" says nothing about an unread file and a
   client must show the list. A reply without it is `errored`.
 

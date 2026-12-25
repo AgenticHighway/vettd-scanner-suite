@@ -23,7 +23,7 @@ POST /scan-ai runs Cisco's LLM judge instead of its rules. It is off, and
 answers 404, unless CISCO_SHIM_AI_MODEL names a model (a LiteLLM id, or
 bedrock-mantle/<id> for Gemma 4 on Bedrock, signed with the task's AWS role). It
 costs money. The reply names every file the judge saw only in part (partlyRead)
-or not at all (unread). Such a scan is killed after CISCO_SHIM_AI_TIMEOUT_MS (default 65000), and
+or not at all (unread). Such a scan is killed after CISCO_SHIM_AI_TIMEOUT_MS (default 45000), and
 CISCO_SHIM_AI_CONCURRENCY (default 1) of them run at once.
 
 Run standalone (python3 shims/cisco/server.py); the suite's cisco adapter
@@ -44,7 +44,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import scan_worker
-from scanner_pool import ScanFailed, ScannerPool, ScanTimeout
+from scanner_pool import ScanFailed, ScannerPool, ScanTimeout, WorkerDied
 
 _SCANNER_VERSION: str = importlib.metadata.version("cisco-ai-skill-scanner")
 
@@ -185,7 +185,7 @@ class ShimServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address, pool, scan_timeout_s, *,
-                 ai_pool=None, ai_timeout_s=65.0, ai_model=None):
+                 ai_pool=None, ai_timeout_s=45.0, ai_model=None):
         self.pool = pool
         self.scan_timeout_s = scan_timeout_s
         self.ai_pool = ai_pool  # None: the AI judge is off
@@ -206,6 +206,19 @@ def _read_positive_int(name: str, default: int) -> int:
     return value
 
 
+def build_ai_pool(size: int, scanner_factory=scan_worker.build_ai_scanner) -> ScannerPool | None:
+    """The AI judge's workers, or None when they can't start (a bad model name, a missing key).
+
+    The rules scan must not go down with an optional one, so this only logs; /health then says
+    that there is no AI judge, and its runs are skipped.
+    """
+    try:
+        return ScannerPool(size, scanner_factory, scan_worker.ai_reply)
+    except WorkerDied as exc:
+        log.error("AI judge is off, check CISCO_SHIM_AI_MODEL and its settings: %s", exc)
+        return None
+
+
 # ---------------------------------------------------------------------------
 # Entrypoint
 # ---------------------------------------------------------------------------
@@ -216,15 +229,14 @@ if __name__ == "__main__":
     # Returns once every worker has built and warmed its scanner.
     pool = ScannerPool(_read_positive_int("CISCO_SHIM_CONCURRENCY", 1))
     ai_model = os.environ.get("CISCO_SHIM_AI_MODEL") or None
-    ai_timeout_s = _read_positive_int("CISCO_SHIM_AI_TIMEOUT_MS", 65_000) / 1000
+    ai_timeout_s = _read_positive_int("CISCO_SHIM_AI_TIMEOUT_MS", 45_000) / 1000
     ai_pool = None
     if ai_model:
-        ai_pool = ScannerPool(_read_positive_int("CISCO_SHIM_AI_CONCURRENCY", 1),
-                              scan_worker.build_ai_scanner, scan_worker.ai_reply)
+        ai_pool = build_ai_pool(_read_positive_int("CISCO_SHIM_AI_CONCURRENCY", 1))
     server = ShimServer((HOST, PORT), pool, scan_timeout_s,
                         ai_pool=ai_pool, ai_timeout_s=ai_timeout_s, ai_model=ai_model)
     log.info("listening on %s:%d (cisco-ai-skill-scanner %s, pool=%d, scan timeout %.0fs, AI judge %s)",
-              HOST, PORT, _SCANNER_VERSION, pool.size, scan_timeout_s, ai_model or "off")
+              HOST, PORT, _SCANNER_VERSION, pool.size, scan_timeout_s, ai_model if ai_pool else "off")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -21,7 +21,7 @@ export const DEFAULT_HEALTH_TIMEOUT_MS = 2_000;
 export const DEFAULT_SCAN_TIMEOUT_MS = 30_000;
 export const DEFAULT_CISCO_QUEUE_DEPTH = 50;
 /** Above the shim's own limit for an AI scan (65 s) and inside the job's total deadline (80 s). */
-export const DEFAULT_CISCO_AI_SCAN_TIMEOUT_MS = 70_000;
+export const DEFAULT_CISCO_AI_SCAN_TIMEOUT_MS = 50_000;
 export const DEFAULT_SOCKET_TIMEOUT_MS = 30_000;
 export const DEFAULT_SYSTEM1_MODEL = "typesafe/jev-1.13";
 // Per call (rule scan, then aggregate), so a full run stays inside jobs.scannerTimeoutMs.
