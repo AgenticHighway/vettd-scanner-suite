@@ -122,6 +122,12 @@ export function createSystem1Scanner(cfg: System1ScannerConfig, connector: Decis
 				return emptyRun("skipped", startedAt, scannedAt, "no SKILL.md or scripts to analyze");
 			}
 			const payload = buildPayload(input.textFiles, cfg.partChars, cfg.maxParts);
+			if (payload.truncated) {
+				const output = emptyRun("errored", startedAt, scannedAt, "model input exceeds configured part ceiling");
+				return {...output, run: {...output.run, version: cfg.model, rawReport: {
+					payload: {includedPaths: payload.includedPaths, omittedPaths: payload.omittedPaths, truncated: true},
+				}}};
+			}
 			const skillName = skillNameFromPayload(input.textFiles);
 			logger.info({module: MODULE, scannerId: SYSTEM1_SOURCE_ID, payloadChars: payload.chars, parts: payload.parts.length, truncated: payload.truncated}, "system1 scanner run started");
 			// Every question is asked over untrusted skill text, so each one carries the trust note
