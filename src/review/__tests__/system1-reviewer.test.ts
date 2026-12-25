@@ -2,7 +2,7 @@ import {describe, expect, it, vi} from "vitest";
 
 import type {AssetFinding} from "../../contract/asset-finding.js";
 import type {ScannerInput} from "../../contract/scanner.js";
-import {DecisionError, type DecisionConnector, type DecisionResponse} from "../../system1/types.js";
+import {DecisionError, type DecisionAnswer, type DecisionConnector, type DecisionResponse} from "../../system1/types.js";
 import {createSystem1Reviewer} from "../system1-reviewer.js";
 import type {ReviewTarget} from "../types.js";
 
@@ -99,6 +99,38 @@ describe("createSystem1Reviewer", () => {
 		const connector = mockConnector(() => ({model: "test-model", answers: {f0_validity: {probabilities: {real: 1}, choice: "maybe", confidence: 1}, f0_validity2: {probabilities: {real: 1}, choice: "real", confidence: 1}, f0_severity: {probabilities: {high: 1}, choice: "high", confidence: 1}}}));
 		const {entries} = await createSystem1Reviewer(CFG, connector).review(input, [target(0)], OPTS);
 		expect(entries[0]).toMatchObject({status: "failed", reason: "unanswered"});
+	});
+
+	it("an invalid probability distribution never demotes a finding", async () => {
+		// Demotion needs both validity questions to settle on not_executed. A broken distribution on
+		// either question, even with a declared choice, must not count toward it: the entry fails
+		// closed and the finding keeps its effect.
+		const notExecuted = (): DecisionAnswer => ({choice: "not_executed", probabilities: {not_executed: 0.9, real: 0.05, not_applicable: 0.05}, confidence: 0.9});
+		const severity: DecisionAnswer = {choice: "low", probabilities: {low: 1}, confidence: 1};
+		const baseline = mockConnector(() => ({model: "test-model", answers: {f0_validity: notExecuted(), f0_validity2: notExecuted(), f0_severity: severity}}));
+		expect((await createSystem1Reviewer(CFG, baseline).review(input, [target(0)], OPTS)).entries[0]).toMatchObject({verdict: "not_real"});
+
+		const broken: [string, DecisionAnswer | undefined][] = [
+			["out-of-range", {choice: "not_executed", probabilities: {not_executed: 1.5, real: -0.5}, confidence: 1}],
+			["negative", {choice: "not_executed", probabilities: {not_executed: 1.2, real: -0.2}, confidence: 1}],
+			["unknown option", {choice: "not_executed", probabilities: {not_executed: 0.9, real: 0.05, not_applicable: 0.02, bogus: 0.03}, confidence: 0.9}],
+			["missing", undefined],
+			["empty", {choice: "not_executed", probabilities: {}, confidence: 0}],
+			["unnormalized", {choice: "not_executed", probabilities: {not_executed: 0.6, real: 0.1}, confidence: 0.6}],
+		];
+		for (const [label, answer] of broken) {
+			for (const slot of ["f0_validity", "f0_validity2"]) {
+				const connector = mockConnector(() => {
+					const answers: DecisionResponse["answers"] = {f0_validity: notExecuted(), f0_validity2: notExecuted(), f0_severity: severity};
+					if (answer) answers[slot] = answer;
+					else delete answers[slot];
+					return {model: "test-model", answers};
+				});
+				const {entries} = await createSystem1Reviewer(CFG, connector).review(input, [target(0)], OPTS);
+				expect(entries[0], `${label} in ${slot}`).toMatchObject({status: "failed", reason: "unanswered"});
+				expect(entries[0].verdict, `${label} in ${slot}`).toBeUndefined();
+			}
+		}
 	});
 
 	it("a failed call stamps failed with the mapped reason and never changes the finding", async () => {

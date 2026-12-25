@@ -7,7 +7,7 @@
 import type {System1ScannerConfig} from "../config/schema.js";
 import type {ScannerInput} from "../contract/scanner.js";
 import {logger} from "../logger.js";
-import {normalizeAnswer} from "../system1/evaluate.js";
+import {isUsableDistribution, normalizeAnswer} from "../system1/evaluate.js";
 import {linesRegion, skillMdView, type FileView, type Region} from "../system1/locate.js";
 import {buildPayload, skillNameFromPayload, type PayloadSection} from "../system1/payload.js";
 import {redactSecrets} from "../system1/redact.js";
@@ -107,9 +107,9 @@ function entryFor(target: ReviewTarget, response: DecisionResponse, payloadTrunc
 	const validity2 = normalizeAnswer(response.answers[`${key}_validity2`] ?? missing);
 	const severity = normalizeAnswer(response.answers[`${key}_severity`] ?? missing);
 	const usable =
-		validity && VALIDITY_CHOICES.has(validity.choice) &&
-		validity2 && VALIDITY_CHOICES.has(validity2.choice) &&
-		severity && SEVERITY_CHOICES.has(severity.choice);
+		validity && isUsableDistribution(VALIDITY_CHOICES, validity) &&
+		validity2 && isUsableDistribution(VALIDITY_CHOICES, validity2) &&
+		severity && isUsableDistribution(SEVERITY_CHOICES, severity);
 	if (!usable) {
 		return {reviewer: SYSTEM1_REVIEWER_ID, model: response.model ?? null, status: "failed", reason: "unanswered"};
 	}
