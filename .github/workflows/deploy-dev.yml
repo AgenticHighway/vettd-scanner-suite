@@ -34,6 +34,9 @@ permissions:
 
 env:
     AWS_REGION: us-east-1
+    # On a public repo anyone signed in can download build records, and they
+    # hold the image address with the AWS account number.
+    DOCKER_BUILD_SUMMARY: "false"
     SUITE_ECR_REPO: vettd-scanner-suite
     CISCO_SHIM_ECR_REPO: cisco-skill-scanner-shim
     VETTD_SHIM_ECR_REPO: vettd-skill-scanner-shim
@@ -95,8 +98,6 @@ jobs:
               with:
                   context: .
                   file: Dockerfile
-                  cache-from: type=gha,scope=suite
-                  cache-to: type=gha,mode=max,scope=suite,ignore-error=true
                   platforms: linux/arm64
                   push: true
                   tags: |
@@ -108,8 +109,6 @@ jobs:
               with:
                   context: .
                   file: shims/cisco/Dockerfile
-                  cache-from: type=gha,scope=cisco-shim
-                  cache-to: type=gha,mode=max,scope=cisco-shim,ignore-error=true
                   platforms: linux/arm64
                   push: true
                   tags: |
