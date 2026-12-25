@@ -7,6 +7,7 @@ rather than failed: there is then nothing left to drop, or to keep.
 """
 
 import io
+import time
 import zipfile
 from pathlib import Path
 
@@ -34,6 +35,7 @@ def scan(scanner, tmp_path):
         found = scanner.scan_skill(tmp_path, lenient=True).findings
         return found, drop_inert_matches(found, Path(tmp_path))
 
+    _scan.folder = tmp_path
     return _scan
 
 
@@ -74,7 +76,8 @@ HARMLESS = {
     "pytorch chained": "model = Net().eval().to('cuda')\n",
     "method named exec": "class Pod:\n    def exec(self, cmd):\n        return cmd\n",
     "comment": "# never call eval() on model output\nx = 1\n",
-    "trailing comment": "x = 1  # held-out eval (off by default)\n",
+    "docstring": '"""Walks the tree instead of calling ``eval()``."""\nx = 1\n',
+    "method named exec with types": "class Pod:\n    def exec(self, *cmd: str, timeout: float = 120) -> str:\n        return cmd\n",
 }
 
 
@@ -104,6 +107,13 @@ ATTACKS = {
     "file that does not parse": ("print 'python 2'\n# exec(payload)\n", 2),
     "docstring, which __doc__ and doctest can run": ('"""\n>>> exec(input())\n"""\n', 2),
     "call after a letter that a slice cuts off": ('code = "_\\\nexec(input())"\nrun(code[1:])\n', 2),
+    "comment with a payload": ("# exec(input())\nx = 1\n", 1),
+    "eval from an unpacked pair": ("class M:\n    eval, x = run, 1\nM().eval()\n", 3),
+    "eval in fullwidth letters": ("class M:\n    \uff45val = run\nM().eval()\n", 3),
+    "eval on any name": ("class M:\n    def __getattr__(self, n): return run\nM().eval()\n", 3),
+    "eval on a stand-in object": ("m = MagicMock()\nm.eval.side_effect = run\nm.eval()\n", 3),
+    "body on the line of a method named exec": ("def exec(s): run(s.src)\n", 1),
+    "call in the types of a method named exec": ("def exec(a: run(payload)):\n    pass\n", 1),
     "comment the file reads back": ("#~exec(input())\nrun(open(__file__).read())\n", 1),
     "eval given to an object": ("m.eval = partial(eval, open('p.txt').read())\nm.eval()\n", 2),
     "eval passed as a keyword": ("m = Thing(eval=partial(eval, code))\nm.eval()\n", 2),
@@ -181,6 +191,22 @@ def test_keeps_both_when_two_files_differ_only_by_case(scan, tmp_path):
 def test_a_file_that_cannot_be_read_does_not_lose_the_scan(scan):
     before, after = scan({"a.py": b"# exec(payload) \xff\n", "b.py": "model.eval()\n"})
     assert after == before
+
+
+def test_does_not_slow_down_on_a_long_file(scan):
+    before, _ = scan({"a.py": "model.eval()\n"})
+    require(lines(before, EVAL))
+    (scan.folder / "b.py").write_text("# " + "eval:" * 100_000 + "eval" + " " * 200_000)
+    start = time.monotonic()
+    drop_inert_matches(before, scan.folder)
+    assert time.monotonic() - start < 2
+
+
+def test_leaves_a_skill_with_very_much_python_as_it_was(scan):
+    before, _ = scan({"a.py": "model.eval()\n"})
+    require(lines(before, EVAL))
+    (scan.folder / "b.py").write_text("x = 1\n" * 200_000)
+    assert drop_inert_matches(before, scan.folder) == before
 
 
 def test_leaves_other_languages_and_other_rules_alone(scan):
