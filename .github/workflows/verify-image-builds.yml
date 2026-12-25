@@ -3,6 +3,8 @@ name: Verify image builds
 on:
     push:
         branches: [ci/verify-image-builds]
+env:
+    DOCKER_BUILD_SUMMARY: "false"
 permissions:
     contents: read
 jobs:
@@ -24,8 +26,6 @@ jobs:
                   file: Dockerfile
                   push: false
                   platforms: linux/arm64
-                  cache-from: type=gha,scope=suite
-                  cache-to: type=gha,mode=max,scope=suite,ignore-error=true
     suite-prod:
         name: suite-prod
         runs-on: ubuntu-24.04-arm
@@ -44,8 +44,6 @@ jobs:
                   file: deploy/Dockerfile.prod
                   push: false
                   platforms: linux/arm64
-                  cache-from: type=gha,scope=suite-prod
-                  cache-to: type=gha,mode=max,scope=suite-prod,ignore-error=true
     cisco-shim:
         name: cisco-shim
         runs-on: ubuntu-24.04-arm
@@ -64,5 +62,3 @@ jobs:
                   file: shims/cisco/Dockerfile
                   push: false
                   platforms: linux/arm64
-                  cache-from: type=gha,scope=cisco-shim
-                  cache-to: type=gha,mode=max,scope=cisco-shim,ignore-error=true
