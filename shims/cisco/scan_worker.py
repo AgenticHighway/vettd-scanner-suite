@@ -15,6 +15,8 @@ import tempfile
 import traceback
 from pathlib import Path
 
+from inert_matches import drop_inert_matches
+
 log = logging.getLogger(__name__)
 
 _WARM_UP_SKILL = """---
@@ -56,6 +58,7 @@ def _scan(scanner, reporter, skill_dir: str, work_dir: str) -> dict:
     # work dir lets the parent clean up even after it has killed this process.
     tempfile.tempdir = work_dir
     result = scanner.scan_skill(Path(skill_dir), lenient=True)
+    result.findings = drop_inert_matches(result.findings, Path(skill_dir))
     sarif_path = os.path.join(work_dir, "output.sarif")
     reporter.save_report(result, sarif_path)
     with open(sarif_path, encoding="utf-8") as f:
