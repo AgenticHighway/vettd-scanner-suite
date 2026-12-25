@@ -123,6 +123,16 @@ ATTACKS = {
         "runner(base64.b64decode('cHJpbnQoMSk='))\n",
         3,
     ),
+    "comment on the line of a hidden runner": (
+        "import builtins, base64\nrunner = getattr(builtins, ''.join(['e', 'x', 'e', 'c']))\n"
+        "runner(  # not eval()\n    base64.b64decode('cHJpbnQoMSk='))\n",
+        3,
+    ),
+    "empty eval in Perl": ("import subprocess\nsubprocess.run(['perl', '-ne', 'chomp; eval()', 'p.txt'])\n", 2),
+    "type parameter of a method named exec": ("def exec[T: eval(input())](x):\n    pass\n", 1),
+    "hook in fullwidth letters": ("class M:\n    def __\uff47etattr__(self, n): return run\nM().eval()\n", 3),
+    "eval as a field name": ("M = namedtuple('M', 'eval x')\nM(run, 1).eval()\n", 2),
+    "eval in the settings of a stand-in": ("m = MagicMock(**{'eval.side_effect': run})\nm.eval()\n", 2),
     "comment under an escaping codec": ("# coding: unicode_escape\n# \\u000ax = 1; exec(payload)\n", 2),
     "comment under utf-7": ("# -*- coding: utf-7 -*-\n# +AAo-exec(payload)\n", 2),
     "comment under a codec on line two": ("#!/usr/bin/env python\n# vim: set fileencoding=raw_unicode_escape :\n# \\u000ax = 1; exec(payload)\n", 3),

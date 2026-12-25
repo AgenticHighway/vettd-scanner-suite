@@ -22,6 +22,7 @@ Python kept in a file that is not named .py.
 import ast
 import logging
 import re
+import unicodedata
 from collections import Counter
 from functools import cached_property
 from pathlib import Path
@@ -54,14 +55,21 @@ def _is_exclusion_word(finding) -> bool:
 _EVAL_RULE = "COMMAND_INJECTION_EVAL"
 _RUNNERS = ("eval", "exec", "compile", "__import__")
 _CALL = re.compile(r"(eval|exec|compile|__import__)\s*\((\s*\))?")
-# Ways to give an object a method without writing its name.
-_HIDDEN_METHOD = re.compile(r"setattr|__getattr|__dict__|\bvars\b")
+_NAME = re.compile(r"\b(eval|exec|compile|__import__)\b(?!\s*\()")
+_DEFINITION = re.compile(r"\s*(?:async\s+)?def\s+(?:eval|exec|compile|__import__)\s*\(")
+# With one of these words anywhere in the skill, no match is dropped:
+#   * ways to give an object a method without writing its name;
+#   * ways to reach the real `exec` under another name. Cisco finds those by parsing, but shows a
+#     single finding when a harmless match of the same rule stands on that line;
+#   * Perl, where `eval()` with nothing in the brackets does run something: the current line of input.
+_SPECIAL = re.compile(r"[sg]etattr|__dict__|\bvars\b|builtins|perl", re.IGNORECASE)
 # Characters that some line splitters break on and Python does not, or the
 # reverse. With one of these in the file, line numbers may not mean the same line.
 _ODD_LINE_BREAKS = re.compile("\r(?!\n)|[\v\f\x1c-\x1e\x85\u2028\u2029]")
 
-# Parsing is the slow part, about two seconds for this much. A larger skill keeps every match.
-_MAX_PYTHON_BYTES = 1_000_000
+# Parsing takes time and memory, at worst about two seconds and 300 MB for this much. A larger skill
+# keeps every match.
+_MAX_PYTHON_BYTES = 300_000
 
 
 def _definition_lines(tree: ast.AST) -> set[int]:
@@ -83,6 +91,7 @@ def _names_given_away(tree: ast.AST) -> set[str]:
     Any place a name can stand counts: a definition, an assignment, an import, a keyword, a string.
     """
     called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    prose = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
     found = set()
     for node in ast.walk(tree):
         if id(node) in called:
@@ -91,6 +100,9 @@ def _names_given_away(tree: ast.AST) -> set[str]:
             for item in value if isinstance(value, list) else [value]:
                 if isinstance(item, str) and item in _RUNNERS:
                     found.add(item)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in prose:
+            # "eval x" and "eval.side_effect" name a method too, for namedtuple and MagicMock.
+            found.update(_NAME.findall(node.value))
     return found
 
 
@@ -118,7 +130,7 @@ class _Skill:
     def _read(self, name: str) -> tuple[list[str], ast.AST] | None:
         try:
             source = (self._folder / name).read_text(encoding="utf-8")
-            if _ODD_LINE_BREAKS.search(source) or _HIDDEN_METHOD.search(source):
+            if _ODD_LINE_BREAKS.search(source) or _SPECIAL.search(unicodedata.normalize("NFKC", source)):
                 return None
             return source.split("\n"), ast.parse(source)
         except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
@@ -142,7 +154,7 @@ class _Skill:
             return False
         calls = list(_CALL.finditer(file[0][line_number - 1]))
         if line_number in self._definitions[path]:
-            return len(calls) == 1
+            return len(calls) == 1 and bool(_DEFINITION.match(file[0][line_number - 1]))
         # With nothing in the brackets there is nothing to run, in code, a comment or a string.
         return bool(calls) and all(call[2] and call[1] not in self._own_methods for call in calls)
 
