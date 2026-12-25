@@ -395,3 +395,37 @@ describe("ciscoScanner concurrency", () => {
 		expect(startedCount()).toBe(2);
 	});
 });
+
+// ─── 200 responses without a usable result (#56) ─────────────────────────────
+// A 200 only means the shim answered. If it carries no complete SARIF run, the
+// scan did not happen, and reporting it as a clean success would let a failed
+// Cisco run count toward a skill's grade.
+
+describe("ciscoScanner 200 without a complete scan result", () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	const unusable: Array<[string, unknown]> = [
+		["empty body", {}],
+		["ok false", {ok: false}],
+		["no sarif", {ok: true}],
+		["sarif with no runs", {ok: true, sarif: {}}],
+		["empty runs", {ok: true, sarif: {runs: []}}],
+		["results not an array", {ok: true, sarif: {runs: [{results: {}}]}}],
+		["execution reported unsuccessful", {ok: true, sarif: {runs: [{results: [], invocations: [{executionSuccessful: false}]}]}}],
+	];
+
+	it.each(unusable)("%s: status errored, raw SARIF kept as evidence", async (_name, body) => {
+		mockFetch.mockResolvedValueOnce({ok: true, json: async () => body} as unknown as Response);
+		const out = await makeScanner().scan(makeInput({"SKILL.md": "# skill"}));
+		expect(out.run.status).toBe("errored");
+		expect(out.findings).toEqual([]);
+		expect(out.run.rawReport).toEqual((body as {sarif?: unknown}).sarif);
+	});
+
+	it("a valid SARIF run with no results is still a clean success", async () => {
+		mockScanOk({version: "2.1.0", runs: [{tool: {driver: {rules: []}}, results: []}]});
+		const out = await makeScanner().scan(makeInput({"SKILL.md": "# skill"}));
+		expect(out.run.status).toBe("success");
+		expect(out.findings).toEqual([]);
+	});
+});
