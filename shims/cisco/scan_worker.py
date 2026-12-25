@@ -15,6 +15,8 @@ import tempfile
 import traceback
 from pathlib import Path
 
+from inert_matches import drop_inert_matches
+
 log = logging.getLogger(__name__)
 
 _WARM_UP_SKILL = """---
@@ -51,10 +53,11 @@ def build_scanner():
     return scanner
 
 
-def sarif_reply(result, work_dir: str, _skill_dir: str, _scanner) -> dict:
+def sarif_reply(result, work_dir: str, skill_dir: str, _scanner) -> dict:
     """The rules scan's answer: Cisco's own SARIF report."""
     from skill_scanner.core.reporters.sarif_reporter import SARIFReporter
 
+    result.findings = drop_inert_matches(result.findings, Path(skill_dir))
     sarif_path = os.path.join(work_dir, "output.sarif")
     SARIFReporter().save_report(result, sarif_path)
     with open(sarif_path, encoding="utf-8") as f:

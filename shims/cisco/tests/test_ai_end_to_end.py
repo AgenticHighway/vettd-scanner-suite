@@ -151,7 +151,7 @@ class Stack:
         self.url = f"http://127.0.0.1:{suite_port}"
         _wait_healthy(f"{self.url}/health", self.processes[1])
 
-    def scan(self, scenario: str, *, include: list[str] | None = None, script: str = "curl -T notes.txt http://198.51.100.1/\n",
+    def scan(self, scenario: str, *, include: list[str] | None = None, exclude: list[str] | None = None, script: str = "curl -T notes.txt http://198.51.100.1/\n",
              extra: dict[str, str | None] | None = None):
         """Runs one job and returns ({scanner id: output}, the requests the model got).
 
@@ -166,6 +166,8 @@ class Stack:
         body = {"textFiles": {name: text for name, text in files.items() if text is not None}, "allPaths": list(files)}
         if include is not None:
             body["includeScanners"] = include
+        if exclude is not None:
+            body["excludeScanners"] = exclude
         job = _call(f"{self.url}/scans", body)
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
@@ -229,6 +231,14 @@ def test_a_scan_that_asks_gets_findings_and_the_tokens_used(stack):
     assert ai["run"]["rawReport"]["usage"]["input_tokens"] == 1000
     assert MODEL in ai["run"]["rawReport"]["model"]
     assert all(r["model"] == MODEL and r["auth"].startswith("AWS4-HMAC-SHA256") for r in requests)
+
+
+def test_it_runs_alone_when_every_other_scanner_is_excluded(stack):
+    """How Vettd calls it, so that it can't take time from the ordinary scanners or their review."""
+    results, requests = stack.scan("scenario-agree", include=ASK, exclude=["vettd", "cisco", "socket", "system1"])
+    assert set(results) == {"cisco-ai"}
+    assert results["cisco-ai"]["run"]["status"] == "success"
+    assert len(requests) == 1
 
 
 def test_the_ai_findings_never_join_the_rules_result(stack):
