@@ -68,6 +68,7 @@ describe("parseConfig", () => {
 					concurrency: 3,
 					queueDepth: 10,
 				},
+				ciscoAi: {enabled: false, shimUrl: "http://127.0.0.1:8787", healthTimeoutMs: 2000, scanTimeoutMs: 50000},
 				socket: {enabled: true, timeoutMs: 15000},
 				system1: {
 					enabled: true,

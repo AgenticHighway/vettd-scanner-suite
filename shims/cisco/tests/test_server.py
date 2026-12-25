@@ -7,6 +7,7 @@ from http.client import HTTPConnection
 
 import pytest
 
+import scan_worker
 import server
 import stub_scanners
 from scanner_pool import ScannerPool
@@ -27,13 +28,13 @@ def running(shim_server):
         thread.join(timeout=30)
 
 
-def post_scan(address, files):
+def post_scan(address, files, path="/scan"):
     host, port = address
     conn = HTTPConnection(host, port, timeout=120)
     try:
         conn.request(
             "POST",
-            "/scan",
+            path,
             body=json.dumps({"files": files}),
             headers={"Content-Type": "application/json"},
         )
@@ -135,6 +136,54 @@ def test_a_scanner_exception_is_a_500_with_its_type(stub_shim):
     assert body["error"] == "scan blew up"
 
 
+# ─── the AI judge ────────────────────────────────────────────────────────────
+
+
+def test_the_ai_judge_is_off_unless_configured(stub_shim):
+    status, _ = post_scan(stub_shim, {"SKILL.md": "ok"}, "/scan-ai")
+    assert status == 404
+
+
+def test_a_judge_that_cannot_start_leaves_the_rules_scan_up():
+    judge = server.build_ai_pool(1, stub_scanners.build_broken)
+    assert judge is None
+    rules = ScannerPool(1, stub_scanners.build)
+    shim_server = server.ShimServer(("127.0.0.1", 0), rules, 30, ai_pool=judge, ai_model="bad/model")
+    with running(shim_server) as address:
+        assert post_scan(address, {"SKILL.md": "ok"})[0] == 200
+        assert post_scan(address, {"SKILL.md": "ok"}, "/scan-ai")[0] == 404
+    rules.close()
+
+
+@pytest.fixture(scope="module")
+def ai_shim():
+    rules = ScannerPool(1, stub_scanners.build)
+    judge = ScannerPool(1, stub_scanners.build, scan_worker.ai_reply)
+    shim_server = server.ShimServer(
+        ("127.0.0.1", 0), rules, 30, ai_pool=judge, ai_timeout_s=30, ai_model="stub/model")
+    with running(shim_server) as address:
+        yield address
+    rules.close()
+    judge.close()
+
+
+def test_an_ai_scan_reports_findings_unread_files_model_and_tokens(ai_shim):
+    status, body = post_scan(ai_shim, {"SKILL.md": "judged", "notes.md": "x"}, "/scan-ai")
+    assert status == 200, body
+    assert body["model"] == "stub/model"
+    assert body["usage"]["input_tokens"] == 100
+    [finding] = body["findings"]
+    assert (finding["ruleId"], finding["severity"]) == ("LLM_DATA_EXFILTRATION", "HIGH")
+    assert (body["partlyRead"], body["unread"]) == ([], ["notes.md"])
+
+
+def test_a_failed_ai_scan_is_an_error_not_a_clean_result(ai_shim):
+    status, body = post_scan(ai_shim, {"SKILL.md": "judge_failed no credentials"}, "/scan-ai")
+    assert status == 500
+    assert body["exception_type"] == "AiAnalysisFailed"
+    assert body["error"] == "no credentials"
+
+
 # ─── real scans ──────────────────────────────────────────────────────────────
 
 
@@ -157,7 +206,7 @@ def test_health_reports_the_scanner_version(real_shim):
     finally:
         conn.close()
     assert response.status == 200
-    assert body == {"ok": True, "version": server._SCANNER_VERSION}
+    assert body == {"ok": True, "version": server._SCANNER_VERSION, "ai": False}
 
 
 def test_rejects_a_request_with_no_files(real_shim):

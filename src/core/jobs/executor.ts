@@ -20,47 +20,29 @@ export interface JobExecutorDeps {
 	reviewOpts?: ReviewStageOpts;
 }
 
+/** Opt-in jobs running simultaneously. One, as many as the AI judge's shim runs by default. */
+export const MAX_CONCURRENT_OPT_IN = 1;
+
 /**
- * Runs scan jobs with a bounded concurrency. Same acquire/release shape as
- * the cisco adapter's queue — a counter plus FIFO thunks; no library needed.
+ * An opt-in job that waited longer than this is failed instead of run. Its caller gives up after
+ * 75 s, so a later start would pay for an answer that nobody collects: keep this plus
+ * [scanners.cisco_ai].scan_timeout_ms below that.
  */
-export class JobExecutor {
+export const OPT_IN_MAX_WAIT_MS = 20_000;
+
+/** A bounded number of slots; a counter plus FIFO thunks, no library needed. */
+class Lane {
 	private running = 0;
 	private readonly pending: Array<() => void> = [];
-	private readonly idleWaiters: Array<() => void> = [];
 
-	constructor(private readonly deps: JobExecutorDeps) {}
+	constructor(private readonly size: number) {}
 
-	/**
-	 * Creates a job, schedules the scan, returns immediately. `excludeScanners` names scanner ids
-	 * that must not run for this job at all (not run and hidden): the caller decides, e.g. no
-	 * consent to send content to a model provider. Omitted behaves as before.
-	 */
-	submit(input: ScannerInput, excludeScanners: readonly string[] = []): ScanJob {
-		const job = this.deps.store.create();
-		void this.runWhenSlotFree(job.id, input, excludeScanners);
-		return job;
+	get isIdle(): boolean {
+		return this.running === 0;
 	}
 
-	/** Resolves once no jobs are running or pending — tests and shutdown. */
-	idle(): Promise<void> {
-		if (this.running === 0 && this.pending.length === 0) return Promise.resolve();
-		return new Promise((resolve) => {
-			this.idleWaiters.push(resolve);
-		});
-	}
-
-	private async runWhenSlotFree(jobId: string, input: ScannerInput, excludeScanners: readonly string[]): Promise<void> {
-		await this.acquire();
-		try {
-			await this.runJob(jobId, input, excludeScanners);
-		} finally {
-			this.release();
-		}
-	}
-
-	private acquire(): Promise<void> {
-		if (this.running < this.deps.maxConcurrent) {
+	acquire(): Promise<void> {
+		if (this.running < this.size) {
 			this.running++; // synchronous increment — atomic in single-threaded JS
 			return Promise.resolve();
 		}
@@ -69,24 +51,74 @@ export class JobExecutor {
 		});
 	}
 
-	private release(): void {
+	release(): void {
 		const next = this.pending.shift();
-		if (next) {
-			// Transfer the slot directly — do not decrement, or a fresh submit()
-			// could grab the slot before the woken waiter resumes and overrun
-			// maxConcurrent.
-			next();
-			return;
-		}
-		this.running--;
-		if (this.running === 0) {
-			for (const waiter of this.idleWaiters.splice(0)) waiter();
+		// Transfer the slot directly — do not decrement, or a fresh submit() could grab the slot
+		// before the woken waiter resumes and overrun the lane's size.
+		if (next) next();
+		else this.running--;
+	}
+}
+
+/**
+ * Runs scan jobs with a bounded concurrency. Jobs that run an opt-in scanner have a lane of their
+ * own: they wait on a model for up to a minute, and must not hold the slots that ordinary scans need.
+ */
+export class JobExecutor {
+	private readonly ordinary: Lane;
+	private readonly optIn = new Lane(MAX_CONCURRENT_OPT_IN);
+	private readonly idleWaiters: Array<() => void> = [];
+
+	constructor(private readonly deps: JobExecutorDeps) {
+		this.ordinary = new Lane(deps.maxConcurrent);
+	}
+
+	/**
+	 * Creates a job, schedules the scan, returns immediately. `excludeScanners` names scanner ids
+	 * that must not run for this job at all (not run and hidden): the caller decides, e.g. no
+	 * consent to send content to a model provider. `includeScanners` names the opt-in scanners this
+	 * job asks for; an opt-in scanner nobody names does not run. Exclusion wins over inclusion.
+	 */
+	submit(input: ScannerInput, excludeScanners: readonly string[] = [], includeScanners: readonly string[] = []): ScanJob {
+		const job = this.deps.store.create();
+		const scanners = this.deps.scanners.filter((s) => !excludeScanners.includes(s.id) && (!s.optIn || includeScanners.includes(s.id)));
+		void this.runWhenSlotFree(job.id, input, scanners, excludeScanners);
+		return job;
+	}
+
+	/** Resolves once no jobs are running or pending — tests and shutdown. */
+	idle(): Promise<void> {
+		if (this.isIdle()) return Promise.resolve();
+		return new Promise((resolve) => {
+			this.idleWaiters.push(resolve);
+		});
+	}
+
+	/** A lane with waiters always has a running job, so idle lanes have none pending either. */
+	private isIdle(): boolean {
+		return this.ordinary.isIdle && this.optIn.isIdle;
+	}
+
+	private async runWhenSlotFree(jobId: string, input: ScannerInput, scanners: SkillScanner[], excludeScanners: readonly string[]): Promise<void> {
+		const isOptIn = scanners.some((s) => s.optIn);
+		const lane = isOptIn ? this.optIn : this.ordinary;
+		const submittedAt = Date.now();
+		await lane.acquire();
+		try {
+			if (isOptIn && Date.now() - submittedAt > OPT_IN_MAX_WAIT_MS) {
+				logger.warn({module: "core.jobs.executor", jobId}, "opt-in scan waited too long; not run");
+				this.deps.store.transition(jobId, "failed", {error: "too many scans of this kind at once; try again later"});
+				return;
+			}
+			await this.runJob(jobId, input, scanners, excludeScanners);
+		} finally {
+			lane.release();
+			if (this.isIdle()) for (const waiter of this.idleWaiters.splice(0)) waiter();
 		}
 	}
 
-	private async runJob(jobId: string, input: ScannerInput, excludeScanners: readonly string[]): Promise<void> {
+	private async runJob(jobId: string, input: ScannerInput, scanners: SkillScanner[], excludeScanners: readonly string[]): Promise<void> {
 		const {store, scannerTimeoutMs} = this.deps;
-		const scanners = this.deps.scanners.filter((s) => !excludeScanners.includes(s.id));
 		const startAt = Date.now();
 		store.transition(jobId, "running");
 		try {

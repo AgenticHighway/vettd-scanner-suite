@@ -2,7 +2,7 @@ import {describe, expect, it, vi} from "vitest";
 
 import type {ScannerInput, ScannerOutput, SkillScanner} from "../../../contract/scanner.js";
 import {logger} from "../../../logger.js";
-import {JobExecutor} from "../executor.js";
+import {JobExecutor, OPT_IN_MAX_WAIT_MS} from "../executor.js";
 import {InMemoryJobStore, type JobStore} from "../store.js";
 
 const input: ScannerInput = {textFiles: new Map(), allPaths: []};
@@ -105,6 +105,57 @@ describe("JobExecutor", () => {
 		releaseFirst();
 		await executor.idle();
 		expect(events).toEqual(["start1", "end1", "start2", "end2"]);
+	});
+
+	describe("opt-in scans", () => {
+		/** An ordinary scanner that finishes at once and an opt-in one that holds its job until released. */
+		function setup() {
+			const started: string[] = [];
+			const releases: Array<() => void> = [];
+			const ordinary = makeScanner("ordinary", async () => {
+				started.push("ordinary");
+				return successOutput("ordinary");
+			});
+			const judge: SkillScanner = {
+				...makeScanner("judge", async () => {
+					started.push("judge");
+					await new Promise<void>((resolve) => releases.push(resolve));
+					return successOutput("judge");
+				}),
+				optIn: true
+			};
+			const store = new InMemoryJobStore();
+			const executor = new JobExecutor({store, scanners: [ordinary, judge], scannerTimeoutMs: 5000, totalDeadlineMs: 80_000, maxConcurrent: 1});
+			return {started, releases, store, executor, ask: () => executor.submit(input, ["ordinary"], ["judge"])};
+		}
+
+		it("never hold up an ordinary scan, and run one at a time", async () => {
+			const {started, releases, store, executor, ask} = setup();
+			ask();
+			const second = ask();
+			const ordinary = executor.submit(input);
+			await vi.waitFor(() => expect(store.get(ordinary.id)!.status).toBe("completed"));
+			expect(started).toEqual(["judge", "ordinary"]);
+			releases[0]();
+			await vi.waitFor(() => expect(releases).toHaveLength(2));
+			releases[1]();
+			await executor.idle();
+			expect(store.get(second.id)!.status).toBe("completed");
+		});
+
+		it("are not run once their caller has given up waiting", async () => {
+			const {started, releases, store, executor, ask} = setup();
+			const now = vi.spyOn(Date, "now");
+			ask();
+			const late = ask();
+			await vi.waitFor(() => expect(releases).toHaveLength(1));
+			now.mockReturnValue(Date.now() + OPT_IN_MAX_WAIT_MS + 1);
+			releases[0]();
+			await executor.idle();
+			now.mockRestore();
+			expect(store.get(late.id)).toMatchObject({status: "failed", error: expect.stringContaining("too many")});
+			expect(started).toEqual(["judge"]);
+		});
 	});
 
 	// runScanners never throws, so "failed" is reserved for infrastructure

@@ -659,4 +659,45 @@ describe("batch concurrency", () => {
 			expect(res.statusCode).toBe(400);
 		});
 	});
+
+	describe("includeScanners", () => {
+		function withOptIn() {
+			const paid = vi.fn(async () => fakeOutput("paid"));
+			const scanners: SkillScanner[] = [fakeScanner, {id: "paid", optIn: true, available: async () => true, scan: paid}];
+			return {paid, ...makeApp({scanners})};
+		}
+		const submit = (app: ReturnType<typeof makeApp>["app"], extra: object) =>
+			app.inject({method: "POST", url: "/scans", headers: {"content-type": "application/json"}, payload: JSON.stringify({...sampleBody, ...extra})});
+
+		it("an opt-in scanner never runs for a caller that does not name it", async () => {
+			const {paid, app, store, executor} = withOptIn();
+			const res = await submit(app, {});
+			await executor.idle();
+			expect(store.get(res.json().jobId)!.results!.map((r) => r.run.source)).toEqual(["fake"]);
+			expect(paid).not.toHaveBeenCalled();
+		});
+
+		it("naming it runs it, and exclusion wins over inclusion", async () => {
+			const {paid, app, store, executor} = withOptIn();
+			const res = await submit(app, {includeScanners: ["paid"]});
+			await executor.idle();
+			expect(store.get(res.json().jobId)!.results!.map((r) => r.run.source)).toEqual(["fake", "paid"]);
+			await submit(app, {includeScanners: ["paid"], excludeScanners: ["paid"]});
+			await executor.idle();
+			expect(paid).toHaveBeenCalledTimes(1);
+		});
+
+		it("a batch applies the inclusion per item", async () => {
+			const {paid, app, executor} = withOptIn();
+			const items = [{...item(1), includeScanners: ["paid"]}, item(2)];
+			await app.inject({method: "POST", url: "/scans/batch", headers: {"content-type": "application/json"}, payload: JSON.stringify({items})});
+			await executor.idle();
+			expect(paid).toHaveBeenCalledTimes(1);
+		});
+
+		it("rejects a malformed includeScanners with 400", async () => {
+			const {app} = withOptIn();
+			expect((await submit(app, {includeScanners: "paid"})).statusCode).toBe(400);
+		});
+	});
 });
