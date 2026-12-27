@@ -49,6 +49,13 @@ describe("mapCiscoRuleId", () => {
 		expect(mapCiscoRuleId("COMPOUND_FETCH_EXECUTE")).toBe("VTD-0090");
 	});
 
+	it("keeps suspicious-host and attacker-address rules apart from the outside-link rule", () => {
+		// VTD-0088 is about any outside link. These two name a specific kind of host, so filing them
+		// there would explain and review them as an ordinary link.
+		expect(mapCiscoRuleId("BEHAVIOR_SUSPICIOUS_URL")).toBe("BEHAVIOR_SUSPICIOUS_URL");
+		expect(mapCiscoRuleId("ATR_2026_00225")).toBe("ATR_2026_00225");
+	});
+
 	it("maps SOCIAL_ENG_VAGUE_DESCRIPTION to the description-brevity rule, not the description-behavior mismatch", () => {
 		// Cisco fires this on description length (< min_description_length),
 		// a description-quality concern — VTD-0087's trojan framing would
