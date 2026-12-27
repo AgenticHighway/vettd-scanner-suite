@@ -461,10 +461,10 @@ finding counting exactly as it does today.
   extracted from vettd web `packages/api/src/external-scanners/` (plain copy,
   history stays in that repo). The zip extractor came from
   `skill-analyzer.ts` in the same repo.
-- `adapters/cisco-rule-mapping.ts` header claims 271 of 377 rules mapped, but
-  the literal table holds ~251 entries; the referenced validation script
-  (`scripts/validate-cisco-mapping.py`) lives in vettd web, not here. Ported
-  verbatim — re-validate there before editing the table.
+- `adapters/cisco-rule-mapping.ts` was ported from vettd web, which keeps its
+  own copy; the referenced validation script
+  (`scripts/validate-cisco-mapping.py`) lives there, not here. Edit both copies
+  together.
 - `intake/zip.ts` treats `svg` as binary (inherited verbatim; cutover parity
   matters more than strict correctness).
 

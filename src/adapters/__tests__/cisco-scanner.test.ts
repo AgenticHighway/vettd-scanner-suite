@@ -115,6 +115,19 @@ describe("ciscoScanner.scan()", () => {
 		expect(result.findings[0].source).toBe("cisco");
 	});
 
+	it.each(["BEHAVIOR_SUSPICIOUS_URL", "ATR_2026_00225"])("reports %s under Cisco's own id and severity", async (ruleId) => {
+		mockScanOk({
+			version: "2.1.0",
+			runs: [{
+				tool: {driver: {rules: [{id: ruleId, shortDescription: {text: "Host in code"}, properties: {tags: ["security"]}}]}},
+				results: [{ruleId, level: "error", message: {text: "a finding"}, locations: [], properties: {severity: "high"}}],
+			}],
+		});
+		const result = await makeScanner().scan(makeInput({"SKILL.md": "# Skill"}));
+
+		expect(result.findings).toEqual([expect.objectContaining({ruleId, severity: "high", source: "cisco"})]);
+	});
+
 	it("POSTs JSON with files from textFiles map", async () => {
 		mockScanOk();
 		const scanner = makeScanner();

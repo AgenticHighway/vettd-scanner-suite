@@ -158,6 +158,28 @@ describe("createSystem1Reviewer", () => {
 		expect(seen).toContain("untrusted skill content");
 	});
 
+	// A match on one of these hosts is worth a warning only when the skill uses the host, and must not
+	// be cleared when it does, so the question has to state both sides.
+	it.each([
+		["BEHAVIOR_SUSPICIOUS_URL", "paste, file-sharing, tunnel, webhook", "its code sends data to it or fetches from it"],
+		["ATR_2026_00225", "attacker infrastructure", "its code connects to it, fetches from it or sends to it"],
+	])("%s is judged on whether the skill uses the host", async (ruleId, definition, use) => {
+		let seen = "";
+		const connector = {
+			model: "test-model",
+			available: () => true,
+			askRules: async (_s: string, _p: string, rules: readonly import("../../system1/rules.js").System1Rule[]) => {
+				seen = rules.find((r) => r.key === "f0_validity")?.prompt.instructions ?? "";
+				return responseFor({});
+			},
+		} as unknown as DecisionConnector;
+		await createSystem1Reviewer(CFG, connector).review(input, [target(0, {source: "cisco", ruleId, label: "Host in code"})], OPTS);
+		expect(seen).toContain(definition);
+		expect(seen).toMatch(new RegExp(`${use}.*the finding is real`));
+		expect(seen).toMatch(/list of hosts the code detects|indicator to detect or block/);
+		expect(seen).toContain("answer not_executed for it");
+	});
+
 	it("two unrelated findings sharing a region and severity get distinct severity questions", async () => {
 		const seen: string[] = [];
 		const connector: DecisionConnector = {
