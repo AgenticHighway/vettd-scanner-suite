@@ -39,7 +39,7 @@ export interface JobStore {
 }
 
 const LEGAL_TRANSITIONS: Record<JobStatus, JobStatus[]> = {
-	queued: ["running"],
+	queued: ["running", "failed"],
 	running: ["completed", "failed"],
 	completed: [],
 	failed: [],

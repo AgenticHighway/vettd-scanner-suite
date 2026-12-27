@@ -8,6 +8,7 @@
 # JOBS (run in parallel):
 #   check      — lint → typecheck → test → build
 #   shim-tests — pytest for shims/cisco (Python; not covered by pnpm test)
+#   ai-e2e     — suite, shim and Cisco's AI judge together, on a stand-in model
 #   secrets    — gitleaks (always runs — any file can contain secrets)
 #
 # NOTE: no pnpm-lock.yaml is committed yet (see repo setup notes) — this
@@ -82,6 +83,39 @@ jobs:
             - name: Run shim tests
               working-directory: shims/cisco
               run: pytest -v
+
+    ai-e2e:
+        name: AI judge, end to end (stand-in model)
+        runs-on: ubuntu-22.04
+        steps:
+            - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+            - name: Install Node
+              uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+              with:
+                  node-version: '24'
+                  package-manager-cache: false
+
+            - name: Enable Corepack
+              run: corepack enable
+
+            - name: Build the suite
+              run: pnpm install && pnpm build
+
+            - name: Install Python
+              uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+              with:
+                  python-version: '3.12' # matches shims/cisco/Dockerfile's base image
+                  cache: 'pip'
+
+            - name: Install shim dependencies
+              run: pip install -r shims/cisco/requirements.txt -r shims/cisco/requirements-dev.txt
+
+            - name: Run the stack against a stand-in model
+              working-directory: shims/cisco
+              env:
+                  AI_E2E: '1'
+              run: pytest -v tests/test_ai_end_to_end.py
 
     secrets:
         name: Secrets scan

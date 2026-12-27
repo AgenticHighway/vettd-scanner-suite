@@ -1,1 +1,2 @@
-cisco-ai-skill-scanner>=2.0.12,<3.0.0
+# [bedrock] adds boto3, which signs the AI judge's calls to AWS (POST /scan-ai, off by default).
+cisco-ai-skill-scanner[bedrock]>=2.0.12,<3.0.0

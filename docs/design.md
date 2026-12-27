@@ -85,7 +85,7 @@ POST /scans ──▶ queued ──▶ running ──▶ completed (results atta
                                   └──▶ failed (infrastructure error only)
 ```
 
-- Submissions are JSON bodies shaped `{textFiles: Record<string,string>, allPaths: string[]}`, matching the in-memory `ScannerInput` contract. Validation (malformed body, `allPaths` count, per-file and total text-byte sizes) happens **inline at intake** so a bad request fails the `POST /scans` with a 400 immediately. Limits (see `src/consts.ts`): 500 files, 4 MB per text file, 16 MB total text — same caps the old zip path enforced (see `src/intake/zip.ts`, removed in #13). The overall HTTP body is capped at 20 MB by `bodyLimit`. An optional `excludeScanners: string[]` (on a single body or on each batch item) names scanner ids that must not run for that job: they are never invoked and produce no result. Omitted runs every enabled scanner. The caller uses it to withhold content from a model-backed scanner (System 1) when the user has not consented.
+- Submissions are JSON bodies shaped `{textFiles: Record<string,string>, allPaths: string[]}`, matching the in-memory `ScannerInput` contract. Validation (malformed body, `allPaths` count, per-file and total text-byte sizes) happens **inline at intake** so a bad request fails the `POST /scans` with a 400 immediately. Limits (see `src/consts.ts`): 500 files, 4 MB per text file, 16 MB total text — same caps the old zip path enforced (see `src/intake/zip.ts`, removed in #13). The overall HTTP body is capped at 20 MB by `bodyLimit`. An optional `excludeScanners: string[]` (on a single body or on each batch item) names scanner ids that must not run for that job: they are never invoked and produce no result. Omitted runs every enabled scanner except the opt-in ones (`cisco-ai`), which run only when the body names them in `includeScanners: string[]`; exclusion wins over inclusion. The caller uses it to withhold content from a model-backed scanner (System 1) when the user has not consented.
 - The job store is **in-memory behind the narrow `JobStore` interface**
   (`create`/`get`/`transition`/`attachResults`) — the seam for a future
   durable store (SQS/DB). A restart loses jobs; callers see a 404 on poll and
@@ -185,6 +185,7 @@ explicit.
 | `scanners.cisco.*` | as vettd, shim on `8787` | Cisco AI Defense via Python shim |
 | `scanners.cisco.concurrency` | `1` | Cisco scans allowed to run at once (≤ the shim's pool size) |
 | `scanners.cisco.queue_depth` | `50` | Waiters beyond the in-flight scans before runs skip |
+| `scanners.cisco_ai.*` | as vettd, shim on `8787`, `scan_timeout_ms` `50000` | Cisco's LLM judge (`cisco-ai`); off, and even when enabled it runs only for a job that names it in `includeScanners` |
 | `scanners.socket.enabled` | `false` | Socket.dev SaaS |
 | `scanners.socket.timeout_ms` | `30000` | API call timeout |
 | `scanners.system1.enabled` | `false` | System 1 typed-question scan (OpenRouter Decisions API) |
@@ -213,6 +214,19 @@ Environment-variable carve-outs (deliberately **not** in the TOML):
   it kills the worker and answers 504 (default 28000). Keep it below
   `[scanners.cisco].scan_timeout_ms`, or a scan can go on after the suite has
   stopped waiting for it.
+- `CISCO_SHIM_AI_MODEL` — turns on the shim's `POST /scan-ai` (Cisco's LLM judge) and names its
+  model. Unset, the judge is off and a `cisco-ai` run is `skipped`. Each scan asks the
+  model once: in a test on 100 public skills, one reading caught the same planted attacks as three.
+  `CISCO_SHIM_AI_TIMEOUT_MS` (default 45000; in that test three readings together took 28 seconds at most) must stay below `[scanners.cisco_ai].scan_timeout_ms`.
+  `CISCO_SHIM_AI_CONCURRENCY` (default 1) is a second worker pool, so it adds memory. If the pool
+  can't start (such as a missing key), the shim logs an error and goes on without the judge. A
+  mistyped Bedrock model does start, and then every scan is `errored`, so run one before relying on it. The suite runs jobs that ask for an opt-in scanner one at a time in a lane of their own,
+  outside `[jobs].max_concurrent`, and fails one that waited over 20 seconds instead of paying for
+  an answer its caller no longer waits for. The run's
+  `rawReport` holds the model, the tokens used, and the files the judge did not read: `partlyRead`
+  (excerpts only, or a masked private key block) and `unread`. Cisco sends the model `SKILL.md`, the scripts and the files
+  `SKILL.md` names, up to a size limit, so "no findings" says nothing about an unread file and a
+  client must show the list. A reply without it is `errored`.
 
 ## Local deployment (Docker Compose)
 

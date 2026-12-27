@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import {parse} from "smol-toml";
 
 import {
+	DEFAULT_CISCO_AI_SCAN_TIMEOUT_MS,
 	DEFAULT_CISCO_CONCURRENCY,
 	DEFAULT_CISCO_QUEUE_DEPTH,
 	DEFAULT_CISCO_SHIM_URL,
@@ -124,6 +125,7 @@ function readShimScanner(
 	scanners: Record<string, unknown>,
 	name: string,
 	defaultShimUrl: string,
+	defaultScanTimeoutMs: number = DEFAULT_SCAN_TIMEOUT_MS,
 ): ShimScannerConfig {
 	const ctx = `scanners.${name}`;
 	const table = optionalTable(scanners, name, ctx);
@@ -131,7 +133,7 @@ function readShimScanner(
 		enabled: readBool(table, "enabled", false, ctx),
 		shimUrl: readUrl(table, "shim_url", defaultShimUrl, ctx),
 		healthTimeoutMs: readPositiveInt(table, "health_timeout_ms", DEFAULT_HEALTH_TIMEOUT_MS, ctx),
-		scanTimeoutMs: readPositiveInt(table, "scan_timeout_ms", DEFAULT_SCAN_TIMEOUT_MS, ctx),
+		scanTimeoutMs: readPositiveInt(table, "scan_timeout_ms", defaultScanTimeoutMs, ctx),
 	};
 }
 
@@ -154,7 +156,7 @@ export function parseConfig(toml: string): SuiteConfig {
 	checkKeys(jobs, ["max_concurrent", "scanner_timeout_ms", "max_batch_items", "total_deadline_ms"], "jobs");
 
 	const scanners = optionalTable(root, "scanners", "scanners");
-	checkKeys(scanners, ["vettd", "cisco", "socket", "system1"], "scanners");
+	checkKeys(scanners, ["vettd", "cisco", "cisco_ai", "socket", "system1"], "scanners");
 
 	const cisco = optionalTable(scanners, "cisco", "scanners.cisco");
 	checkKeys(
@@ -162,6 +164,8 @@ export function parseConfig(toml: string): SuiteConfig {
 		["enabled", "shim_url", "health_timeout_ms", "scan_timeout_ms", "concurrency", "queue_depth"],
 		"scanners.cisco",
 	);
+	const ciscoAi = optionalTable(scanners, "cisco_ai", "scanners.cisco_ai");
+	checkKeys(ciscoAi, ["enabled", "shim_url", "health_timeout_ms", "scan_timeout_ms"], "scanners.cisco_ai");
 	const vettd = optionalTable(scanners, "vettd", "scanners.vettd");
 	checkKeys(vettd, ["enabled", "shim_url", "health_timeout_ms", "scan_timeout_ms"], "scanners.vettd");
 	const socket = optionalTable(scanners, "socket", "scanners.socket");
@@ -202,6 +206,7 @@ export function parseConfig(toml: string): SuiteConfig {
 				concurrency: readPositiveInt(cisco, "concurrency", DEFAULT_CISCO_CONCURRENCY, "scanners.cisco"),
 				queueDepth: readPositiveInt(cisco, "queue_depth", DEFAULT_CISCO_QUEUE_DEPTH, "scanners.cisco"),
 			},
+			ciscoAi: readShimScanner(scanners, "cisco_ai", DEFAULT_CISCO_SHIM_URL, DEFAULT_CISCO_AI_SCAN_TIMEOUT_MS),
 			socket: {
 				enabled: readBool(socket, "enabled", false, "scanners.socket"),
 				timeoutMs: readPositiveInt(socket, "timeout_ms", DEFAULT_SOCKET_TIMEOUT_MS, "scanners.socket"),

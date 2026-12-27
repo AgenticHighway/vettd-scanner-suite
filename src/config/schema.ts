@@ -20,6 +20,8 @@ export const DEFAULT_CISCO_CONCURRENCY = 1;
 export const DEFAULT_HEALTH_TIMEOUT_MS = 2_000;
 export const DEFAULT_SCAN_TIMEOUT_MS = 30_000;
 export const DEFAULT_CISCO_QUEUE_DEPTH = 50;
+/** Above the shim's own limit for an AI scan (65 s) and inside the job's total deadline (80 s). */
+export const DEFAULT_CISCO_AI_SCAN_TIMEOUT_MS = 50_000;
 export const DEFAULT_SOCKET_TIMEOUT_MS = 30_000;
 export const DEFAULT_SYSTEM1_MODEL = "typesafe/jev-1.13";
 // Per call (rule scan, then aggregate), so a full run stays inside jobs.scannerTimeoutMs.
@@ -75,6 +77,12 @@ export interface CiscoScannerConfig extends ShimScannerConfig {
 	/** Waiters allowed beyond the in-flight scans before runs are skipped. */
 	queueDepth: number;
 }
+
+/**
+ * Cisco's LLM judge, on the cisco shim (which needs CISCO_SHIM_AI_MODEL set). Costs money per scan,
+ * so enabling it here only makes it available: it runs for jobs that ask for it by name.
+ */
+export type CiscoAiScannerConfig = ShimScannerConfig;
 
 /** External SaaS scanner — no shim; SOCKET_API_KEY comes from the environment. */
 export interface SocketScannerConfig {
@@ -136,6 +144,7 @@ export interface SuiteConfig {
 	scanners: {
 		vettd: ShimScannerConfig;
 		cisco: CiscoScannerConfig;
+		ciscoAi: CiscoAiScannerConfig;
 		socket: SocketScannerConfig;
 		system1: System1ScannerConfig;
 	};

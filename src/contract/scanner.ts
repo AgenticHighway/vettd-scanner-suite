@@ -63,6 +63,8 @@ export interface ScannerOutput {
 
 export interface SkillScanner {
 	id: string;
+	/** Runs only for a job that names it in `includeScanners`; absent means it runs by default. */
+	optIn?: boolean;
 	available(): Promise<boolean>;
 	scan(input: ScannerInput): Promise<ScannerOutput>;
 }
