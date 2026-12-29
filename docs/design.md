@@ -246,7 +246,7 @@ differ.
   container is untouched. This is the seam to swap for a pinned published
   image (`image: ghcr.io/...`) in remote environments or the future bundle.
 - **Cisco runs as a real compose service.** `shims/cisco/Dockerfile` installs
-  `cisco-ai-skill-scanner` (range-pinned in `shims/cisco/requirements.txt`)
+  `cisco-ai-skill-scanner` (one exact version, in `shims/cisco/requirements.txt`)
   into a `python:3.12-slim` image; `[scanners.cisco]` in
   `deploy/scanner-suite.docker.toml` is enabled and points at
   `http://cisco-shim:8787`.

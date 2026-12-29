@@ -1,1 +1,4 @@
-cisco-ai-skill-scanner>=2.0.12,<3.0.0
+# One exact version, so an image build can't change the rules by itself. To
+# move it: read what changed in the rules, run the shim tests, and check that
+# Vettd can explain every new rule.
+cisco-ai-skill-scanner==2.3.2

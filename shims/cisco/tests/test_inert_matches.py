@@ -2,8 +2,8 @@
 
 Runs the real scanner: the point is what Cisco reports today, not what a stub
 says it reports. Every harmless shape is paired with the attack it could hide.
-The package is not pinned, so a case Cisco has stopped reporting is skipped
-rather than failed: there is then nothing left to drop, or to keep.
+A case that the installed Cisco version does not report is skipped rather than
+failed: there is then nothing to drop, or to keep.
 """
 
 import io
