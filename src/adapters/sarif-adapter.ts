@@ -224,7 +224,7 @@ function mapRun(run: SarifRun, files: Record<string, string> | undefined): Asset
  * `files`, when provided, supplies the scanned files' contents so cited
  * startLines can be verified (and corrected) against the result snippets.
  */
-export function sarifToFindings(sarif: unknown, files?: Record<string, string>): AssetFinding[] {
+export function sarifToFindings(sarif: unknown, files?: Record<string, string>, strict = false): AssetFinding[] {
 	if (!sarif || typeof sarif !== "object") return [];
 	try {
 		const doc = sarif as SarifDocument;
@@ -232,6 +232,7 @@ export function sarifToFindings(sarif: unknown, files?: Record<string, string>):
 		return runs.flatMap((run) => mapRun(run, files));
 	} catch (err) {
 		logger.error({module: "adapters.sarif-adapter", err}, "Failed to parse SARIF document");
+		if (strict) throw err;
 		return [];
 	}
 }
