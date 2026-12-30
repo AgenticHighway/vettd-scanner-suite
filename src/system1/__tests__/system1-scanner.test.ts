@@ -203,6 +203,12 @@ describe("evaluateStage1", () => {
 
 	// A probability outside [0, 1] defeats the margin safeguard (fired mass above 1); it is
 	// protocol drift, so the answer is unusable.
+	// #58: a declared choice with no probability mass behind it is not evidence.
+	it("treats a declared choice with empty probabilities as unanswered", () => {
+		const res = stage1Response({data_exfiltration: {type: "choice", choice: "none", probabilities: {}, confidence: 1}});
+		expect(evaluateStage1(res, 0.5).unanswered).toContain("data_exfiltration");
+	});
+
 	it("treats a probability outside [0, 1] as unanswered", () => {
 		const res = stage1Response({
 			data_exfiltration: {type: "choice", choice: "present", probabilities: {present: 7, none: -2}, confidence: 1},

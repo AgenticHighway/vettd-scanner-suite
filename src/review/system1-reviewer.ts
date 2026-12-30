@@ -97,6 +97,16 @@ function regionFor(target: ReviewTarget, input: ScannerInput, contextLines: numb
 	return linesRegion(view.isSkillMd ? null : head, view, lo, hi);
 }
 
+/** Probability evidence must be well-formed before it can influence deterministic findings. */
+function validDistribution(answer: {choice: string; probabilities: Record<string, number>}, options: ReadonlySet<string>): boolean {
+	let total = 0;
+	for (const [option, value] of Object.entries(answer.probabilities)) {
+		if (!options.has(option) || !Number.isFinite(value) || value < 0 || value > 1) return false;
+		total += value;
+	}
+	return answer.probabilities[answer.choice] !== undefined && Math.abs(total - 1) <= 1e-9;
+}
+
 /** Map the call's answers for one target to an entry; any unusable answer fails the whole entry.
  *  The verdict is "not_real" only when both independently worded validity questions settle on
  *  not_executed (amendments 9 and 11): not_executed alone can demote, and only on agreement. */
@@ -109,7 +119,10 @@ function entryFor(target: ReviewTarget, response: DecisionResponse, payloadTrunc
 	const usable =
 		validity && VALIDITY_CHOICES.has(validity.choice) &&
 		validity2 && VALIDITY_CHOICES.has(validity2.choice) &&
-		severity && SEVERITY_CHOICES.has(severity.choice);
+		severity && SEVERITY_CHOICES.has(severity.choice) &&
+		validDistribution(validity, VALIDITY_CHOICES) &&
+		validDistribution(validity2, VALIDITY_CHOICES) &&
+		validDistribution(severity, SEVERITY_CHOICES);
 	if (!usable) {
 		return {reviewer: SYSTEM1_REVIEWER_ID, model: response.model ?? null, status: "failed", reason: "unanswered"};
 	}

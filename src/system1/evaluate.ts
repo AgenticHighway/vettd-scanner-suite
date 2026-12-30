@@ -118,6 +118,8 @@ function withinDeclared(rule: System1Rule, normalized: Normalized): boolean {
 	for (const [option, p] of Object.entries(normalized.probabilities)) {
 		if (!options.has(option) || !Number.isFinite(p) || p < -PROBABILITY_TOLERANCE || p > 1 + PROBABILITY_TOLERANCE) return false;
 	}
+	const total = Object.values(normalized.probabilities).reduce((sum, p) => sum + p, 0);
+	if (Math.abs(total - 1) > PROBABILITY_TOLERANCE || normalized.probabilities[normalized.choice] === undefined) return false;
 	return true;
 }
 
