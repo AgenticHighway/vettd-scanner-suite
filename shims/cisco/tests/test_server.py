@@ -6,10 +6,10 @@ from contextlib import contextmanager
 from http.client import HTTPConnection
 
 import pytest
-from skill_scanner.core.models import ScanResult
 
 import server
-from scanner_pool import ScannerPool, warm_up
+import stub_scanners
+from scanner_pool import ScannerPool
 
 
 # ─── helpers ─────────────────────────────────────────────────────────────────
@@ -69,36 +69,22 @@ def artifact_uris(sarif):
 # ─── concurrency of the server itself ────────────────────────────────────────
 
 
-class _BarrierScanner:
-    """Scanner stub that blocks until `parties` scans are in flight at once."""
-
-    def __init__(self, barrier):
-        self._barrier = barrier
-
-    def scan_skill(self, directory, **_kwargs):
-        self._barrier.wait()  # raises BrokenBarrierError on timeout
-        return ScanResult(skill_name="stub", skill_directory=str(directory))
-
-
 class _BarrierPool:
+    """Pool stub that blocks until `parties` scans are in flight at once."""
+
     def __init__(self, parties):
         self._barrier = threading.Barrier(parties, timeout=10)
-        self._scanner = _BarrierScanner(self._barrier)
 
-    @contextmanager
-    def acquire(self):
-        yield self._scanner
-
-    @property
-    def size(self):
-        return 1
+    def scan(self, _skill_dir, _work_dir, _deadline):
+        self._barrier.wait()  # raises BrokenBarrierError on timeout
+        return {"runs": []}
 
 
 def test_server_processes_two_requests_at_the_same_time():
     """The whole point of ThreadingHTTPServer: with the stdlib HTTPServer the
     second request is not even read until the first response is written, so the
     barrier never trips and both requests fail."""
-    shim_server = server.ShimServer(("127.0.0.1", 0), _BarrierPool(parties=2))
+    shim_server = server.ShimServer(("127.0.0.1", 0), _BarrierPool(parties=2), 30)
     results = []
     with running(shim_server) as address:
         def run():
@@ -116,17 +102,49 @@ def test_server_processes_two_requests_at_the_same_time():
         assert body["ok"] is True
 
 
+# ─── failed scans ────────────────────────────────────────────────────────────
+
+
+@pytest.fixture(scope="module")
+def stub_shim():
+    pool = ScannerPool(1, stub_scanners.build)
+    with running(server.ShimServer(("127.0.0.1", 0), pool, 3)) as address:
+        yield address
+    pool.close()
+
+
+def test_a_scan_that_overruns_gets_a_504_and_the_next_one_runs(stub_shim, tmp_path):
+    status, body = post_scan(stub_shim, {"SKILL.md": f"hang {tmp_path / 'pids'}"})
+    assert status == 504
+    assert body["exception_type"] == "ScanTimeout"
+    status, body = post_scan(stub_shim, {"SKILL.md": "ok"})
+    assert status == 200, body
+
+
+def test_running_out_of_memory_keeps_its_own_status(stub_shim):
+    # The suite's adapter logs a 503 as OOM.
+    status, body = post_scan(stub_shim, {"SKILL.md": "raise MemoryError"})
+    assert status == 503
+    assert body["exception_type"] == "MemoryError"
+
+
+def test_a_scanner_exception_is_a_500_with_its_type(stub_shim):
+    status, body = post_scan(stub_shim, {"SKILL.md": "raise ValueError"})
+    assert status == 500
+    assert body["exception_type"] == "ValueError"
+    assert body["error"] == "scan blew up"
+
+
 # ─── real scans ──────────────────────────────────────────────────────────────
 
 
 @pytest.fixture(scope="module")
 def real_shim():
     pool = ScannerPool(2)
-    with pool.acquire() as scanner:
-        warm_up(scanner)
-    shim_server = server.ShimServer(("127.0.0.1", 0), pool)
+    shim_server = server.ShimServer(("127.0.0.1", 0), pool, 120)
     with running(shim_server) as address:
         yield address
+    pool.close()
 
 
 def test_health_reports_the_scanner_version(real_shim):

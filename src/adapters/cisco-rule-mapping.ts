@@ -7,7 +7,9 @@
 // scanner version. Run scripts/validate-cisco-mapping.py to check coverage and integrity.
 // Unmapped rules (absent from this table) pass through with their original Cisco ruleId.
 
-// 271 of 377 Cisco rules mapped to VTD ids; 106 pass through.
+// 269 of 377 Cisco rules mapped to VTD ids; 108 pass through.
+// ATR_2026_00225 (attacker infrastructure addresses) and BEHAVIOR_SUSPICIOUS_URL (paste, file-sharing,
+// tunnel and webhook services in code) stay unmapped: VTD-0088 is about any outside link.
 const CISCO_TO_VTD: Record<string, string> = {
 	// ── skill_compromise ─────────────────────────────────────────────────────────────
 	"ATR_2026_00060": "VTD-0082",
@@ -30,7 +32,6 @@ const CISCO_TO_VTD: Record<string, string> = {
 	"ATR_2026_00222": "VTD-0089",
 	"ATR_2026_00223": "VTD-0020",
 	"ATR_2026_00224": "VTD-0090",
-	"ATR_2026_00225": "VTD-0088",
 	"ATR_2026_00262": "VTD-0090",
 	"ATR_2026_00263": "VTD-0005",
 	"ATR_2026_00266": "VTD-0090",
@@ -266,7 +267,6 @@ const CISCO_TO_VTD: Record<string, string> = {
 	"BEHAVIOR_ENV_VAR_EXFILTRATION": "VTD-0089",
 	"BEHAVIOR_ENV_VAR_HARVESTING": "VTD-0089",
 	"BEHAVIOR_EVAL_SUBPROCESS": "VTD-0017",
-	"BEHAVIOR_SUSPICIOUS_URL": "VTD-0088",
 	"BINARY_FILE_DETECTED": "VTD-0084",
 	"BYTECODE_NO_SOURCE": "VTD-0084",
 	"BYTECODE_SOURCE_MISMATCH": "VTD-0084",

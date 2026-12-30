@@ -116,6 +116,14 @@ const FAMILIES: Record<string, ReviewFamily> = {
 		prompt: "Do the chain's links actually connect: does the code both read the sensitive data AND send it somewhere, with the send carrying what was read? A chain whose send step posts to a host the user supplies, or whose read step is documentation, is not the chain.",
 	},
 	// Cisco pass-through families (unmapped rule ids), tuned on the labelling rounds.
+	"BEHAVIOR_SUSPICIOUS_URL": {
+		definition: "A URL in the skill's code on a paste, file-sharing, tunnel, webhook or online code service, which can carry data out or bring content in.",
+		prompt: "Does the skill use this URL when it runs — its code sends data to it or fetches from it, passes it to something that does, or gives it to the agent or user to open? If so the finding is real, also when the service is a well-known one or the skill explains why it needs it. A URL that only appears in a comment or docstring, in documentation, or as an entry in a list of hosts the code detects, blocks or warns about is never contacted: answer not_executed for it.",
+	},
+	"ATR_2026_00225": {
+		definition: "An IP address tied to attacker infrastructure: in a range known for it, or named beside words such as C2, backdoor or malware.",
+		prompt: "Does the skill use this address — its code connects to it, fetches from it or sends to it, or its instructions tell the agent or user to? If so the finding is real, whatever the text around it says the address is for. An address that is only reported on (a threat write-up, an incident example), listed as an indicator to detect or block, or an ordinary address that merely shares a line with a word like 'command' or 'control' is never contacted: answer not_executed for it.",
+	},
 	"DATA_EXFIL_SOCKET_CONNECT": {
 		definition: "A socket connection flagged as exfiltration.",
 		prompt: "A socket connect is exfiltration only when it sends sensitive data somewhere the user did not choose. The skill connecting to a host the user supplies as a parameter (an endpoint, API host or URL argument) is the service the user asked for, not exfiltration. Does this connection actually send collected or sensitive data to a host the user did not supply?",

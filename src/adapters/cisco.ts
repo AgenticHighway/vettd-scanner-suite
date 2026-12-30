@@ -9,7 +9,7 @@ const CISCO_SOURCE_ID = "cisco";
 // ─── Queue ───────────────────────────────────────────────────────────────────
 // Concurrency comes from [scanners.cisco].concurrency (default 1). It must not
 // exceed the shim process's own pool size (CISCO_SHIM_CONCURRENCY): the shim
-// hands each scan an exclusively-checked-out scanner instance, so a higher
+// hands each scan an exclusively-checked-out worker process, so a higher
 // value here simply blocks inside the shim rather than running in parallel.
 // Raise [scanners.cisco].queue_depth if queue pressure becomes observable via
 // status="skipped" runs.
@@ -29,6 +29,7 @@ function classifyShimError(status: number, body: unknown): string {
 		logger.error({module: "adapters.cisco", scannerId: CISCO_SOURCE_ID, status, body}, "shim OOM (503)");
 		return "shim oom";
 	}
+	if (status === 504) return "shim ended a scan that timed out";
 	return `shim internal error (${status})`;
 }
 

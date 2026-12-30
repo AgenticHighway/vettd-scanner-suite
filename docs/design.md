@@ -200,14 +200,19 @@ Environment-variable carve-outs (deliberately **not** in the TOML):
 - `LOG_LEVEL`, `LOG_PRETTY` — operator log plumbing, not scanner config.
 - `VETTD_SHIM_PORT`, `CISCO_SHIM_PORT` — belong to the shim *processes*; the
   suite only knows the URLs its adapters dial.
-- `CISCO_SHIM_CONCURRENCY` — the cisco shim's scanner-pool size (default 1).
+- `CISCO_SHIM_CONCURRENCY` — the cisco shim's worker-pool size (default 1).
   Belongs to the shim *process*, like `CISCO_SHIM_PORT`: the shim hands each
-  request an exclusively checked-out `SkillScanner` because instances carry
-  per-scan mutable state (see `shims/cisco/scanner_pool.py`). Keep it at or
-  above `[scanners.cisco].concurrency` — a lower value is safe but serializes
-  scans inside the shim. In prod it is set on the `cisco-skill-shim` container
+  request an exclusively checked-out worker process with its own `SkillScanner`,
+  because instances carry per-scan mutable state and a process can be killed
+  (see `shims/cisco/scanner_pool.py`). Keep it at or above
+  `[scanners.cisco].concurrency` — a lower value is safe but serializes scans
+  inside the shim. In prod it is set on the `cisco-skill-shim` container
   in the ECS task definition, which `deploy.yml` never rewrites (it patches
   images only), so the value survives deploys and must be changed by hand.
+- `CISCO_SHIM_SCAN_TIMEOUT_MS` — how long the cisco shim lets a scan run before
+  it kills the worker and answers 504 (default 28000). Keep it below
+  `[scanners.cisco].scan_timeout_ms`, or a scan can go on after the suite has
+  stopped waiting for it.
 
 ## Local deployment (Docker Compose)
 
@@ -241,7 +246,7 @@ differ.
   container is untouched. This is the seam to swap for a pinned published
   image (`image: ghcr.io/...`) in remote environments or the future bundle.
 - **Cisco runs as a real compose service.** `shims/cisco/Dockerfile` installs
-  `cisco-ai-skill-scanner` (range-pinned in `shims/cisco/requirements.txt`)
+  `cisco-ai-skill-scanner` (one exact version, in `shims/cisco/requirements.txt`)
   into a `python:3.12-slim` image; `[scanners.cisco]` in
   `deploy/scanner-suite.docker.toml` is enabled and points at
   `http://cisco-shim:8787`.
@@ -480,10 +485,10 @@ finding counting exactly as it does today.
   extracted from vettd web `packages/api/src/external-scanners/` (plain copy,
   history stays in that repo). The zip extractor came from
   `skill-analyzer.ts` in the same repo.
-- `adapters/cisco-rule-mapping.ts` header claims 271 of 377 rules mapped, but
-  the literal table holds ~251 entries; the referenced validation script
-  (`scripts/validate-cisco-mapping.py`) lives in vettd web, not here. Ported
-  verbatim — re-validate there before editing the table.
+- `adapters/cisco-rule-mapping.ts` was ported from vettd web, which keeps its
+  own copy; the referenced validation script
+  (`scripts/validate-cisco-mapping.py`) lives there, not here. Edit both copies
+  together.
 - `intake/zip.ts` treats `svg` as binary (inherited verbatim; cutover parity
   matters more than strict correctness).
 

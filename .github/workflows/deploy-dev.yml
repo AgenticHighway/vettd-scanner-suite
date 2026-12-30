@@ -34,6 +34,9 @@ permissions:
 
 env:
     AWS_REGION: us-east-1
+    # On a public repo anyone signed in can download build records, and they
+    # hold the image address with the AWS account number.
+    DOCKER_BUILD_SUMMARY: "false"
     SUITE_ECR_REPO: vettd-scanner-suite
     CISCO_SHIM_ECR_REPO: cisco-skill-scanner-shim
     VETTD_SHIM_ECR_REPO: vettd-skill-scanner-shim
@@ -41,7 +44,7 @@ env:
 jobs:
     lint-and-test:
         name: Lint, typecheck & test
-        runs-on: blacksmith-4vcpu-ubuntu-2204
+        runs-on: ubuntu-22.04
         steps:
             - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
@@ -72,15 +75,13 @@ jobs:
     build-and-deploy:
         name: Build & Deploy to Dev
         needs: lint-and-test
-        runs-on: blacksmith-2vcpu-ubuntu-2404
+        runs-on: ubuntu-24.04-arm
         timeout-minutes: 20
         steps:
             - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-            - name: Set up Blacksmith Docker builder
-              uses: useblacksmith/setup-docker-builder@3cd79a53752a93f62c273d2edb1403bc7fa6ac6e # v1
-              with:
-                  max-cache-size-mb: "10240"
+            - name: Set up Docker Buildx
+              uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
             - name: Configure AWS credentials (OIDC)
               uses: aws-actions/configure-aws-credentials@fb7eb401298e393da51cdcb2feb1ed0183619014 # v6
@@ -93,7 +94,7 @@ jobs:
               uses: aws-actions/amazon-ecr-login@c962da2960ed15f492addc26fffa274485265950 # v2
 
             - name: Build and push suite image
-              uses: useblacksmith/build-push-action@cbd1f60d194a98cb3be5523b15134501eaf0fbf3 # v2
+              uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
               with:
                   context: .
                   file: Dockerfile
@@ -104,7 +105,7 @@ jobs:
                       ${{ steps.ecr-login.outputs.registry }}/${{ env.SUITE_ECR_REPO }}:dev-latest
 
             - name: Build and push cisco-shim image
-              uses: useblacksmith/build-push-action@cbd1f60d194a98cb3be5523b15134501eaf0fbf3 # v2
+              uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
               with:
                   context: .
                   file: shims/cisco/Dockerfile
